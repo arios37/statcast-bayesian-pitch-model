@@ -6,9 +6,9 @@ Uses PyMC to build a hierarchical regression with:
 - Fixed effects for pitch physics, location, count, matchup
 - Normal likelihood on delta_run_exp
 
-The partial pooling is the key insight: low-sample pitchers get
-shrunk toward the league mean, high-sample pitchers express their
-true tendencies. This is textbook hierarchical Bayesian modeling.
+This is the regression version, sampled with NUTS on a subsample of pitches.
+src/pooling.py fits the pitcher part on the whole season in closed form, and
+the published pitcher estimates come from there.
 """
 
 from __future__ import annotations
@@ -21,7 +21,15 @@ import numpy as np
 import pandas as pd
 import pymc as pm
 
+from src.features import create_pitcher_index
+
 logger = logging.getLogger(__name__)
+
+
+FIXED_EFFECTS = [
+    "beta_velo", "beta_hmov", "beta_vmov", "beta_loc_x", "beta_loc_z",
+    "beta_count", "beta_platoon", "beta_stuff", "beta_spin",
+]
 
 
 def build_model(
@@ -45,8 +53,10 @@ def build_model(
     if sample_kwargs is None:
         sample_kwargs = {}
 
-    n_pitchers = df["pitcher_idx"].nunique()
     pitcher_idx = df["pitcher_idx"].values
+    n_pitchers = int(pitcher_idx.max()) + 1
+    if df["pitcher_idx"].nunique() != n_pitchers:
+        raise ValueError("pitcher_idx has gaps. Index pitchers after filtering rows.")
 
     # Extract feature arrays
     velo = df["release_speed"].values
@@ -82,7 +92,10 @@ def build_model(
         f"{n_pitchers:,}",
     )
 
-    coords = {"pitcher": np.arange(n_pitchers)}
+    # Label each effect with the pitcher's MLBAM id, so a subsample can't get
+    # matched to the wrong names later.
+    ids = df.drop_duplicates("pitcher_idx").sort_values("pitcher_idx")["pitcher"]
+    coords = {"pitcher": ids.to_numpy()}
 
     with pm.Model(coords=coords) as model:
         # === Data containers ===
@@ -198,14 +211,12 @@ def build_model_subsample(
         )
         sub = sub[sub["pitcher"].isin(top_pitchers)]
 
-        # Re-index pitchers to be contiguous
-        unique = sub["pitcher"].unique()
-        remap = {pid: idx for idx, pid in enumerate(sorted(unique))}
-        sub["pitcher_idx"] = sub["pitcher"].map(remap)
-
     # Random subsample of pitches
     if len(sub) > n_pitches:
         sub = sub.sample(n=n_pitches, random_state=42)
+
+    # Re-index last: the sample can drop a low-volume pitcher entirely.
+    sub, _ = create_pitcher_index(sub)
 
     return build_model(sub, sample=True, sample_kwargs=sample_kwargs)
 
@@ -218,11 +229,10 @@ def get_diagnostics(idata: az.InferenceData) -> pd.DataFrame:
     ESS (effective sample size) should be > 400.
     Divergences should be 0.
     """
+    names = ["mu_alpha", "sigma_alpha", *FIXED_EFFECTS, "sigma"]
     summary = az.summary(
         idata,
-        var_names=["mu_alpha", "sigma_alpha", "beta_velo", "beta_hmov",
-                    "beta_vmov", "beta_loc_x", "beta_loc_z",
-                    "beta_count", "beta_platoon", "sigma"],
+        var_names=[v for v in names if v in idata.posterior],
         round_to=4,
     )
 
@@ -240,25 +250,13 @@ def get_diagnostics(idata: az.InferenceData) -> pd.DataFrame:
     return summary
 
 
-def get_pitcher_effects(
-    idata: az.InferenceData,
-    pitcher_map: dict[int, int] | None = None,
-) -> pd.DataFrame:
+def get_pitcher_effects(idata: az.InferenceData) -> pd.DataFrame:
     """
-    Extract posterior summary for pitcher-level random effects.
+    Posterior mean, sd and 94% HDI for each pitcher in the model.
 
-    Returns dataframe with mean, sd, and 94% HDI for each pitcher.
-    Sorted by posterior mean (best to worst).
+    Indexed by MLBAM id and sorted best to worst. Join on the id. The row order
+    is not the model's pitcher order.
     """
-    summary = az.summary(
-        idata,
-        var_names=["alpha_pitcher"],
-        hdi_prob=0.94,
-    )
-
-    if pitcher_map is not None:
-        # Reverse the map: index -> pitcher_id
-        reverse_map = {v: k for k, v in pitcher_map.items()}
-        summary["pitcher_id"] = [reverse_map.get(i, i) for i in range(len(summary))]
-
+    summary = az.summary(idata, var_names=["alpha_pitcher"], hdi_prob=0.94, round_to=6)
+    summary.index = pd.Index(idata.posterior["pitcher"].values, name="pitcher")
     return summary.sort_values("mean")

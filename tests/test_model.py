@@ -7,11 +7,13 @@ on tiny synthetic data. We don't run full MCMC in CI
 model graph is built correctly.
 """
 
+import arviz as az
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.model import build_model
+from src.features import create_pitcher_index
+from src.model import build_model, get_pitcher_effects
 
 
 @pytest.fixture
@@ -26,7 +28,6 @@ def model_ready_df():
     n_pitchers = 5
 
     df = pd.DataFrame({
-        "pitcher": np.random.choice(range(100, 100 + n_pitchers), n),
         "pitcher_idx": np.random.choice(range(n_pitchers), n),
         "release_speed": np.random.normal(0, 1, n),  # standardized
         "release_spin_rate": np.random.normal(0, 1, n),
@@ -40,6 +41,7 @@ def model_ready_df():
         "total_movement": np.random.normal(0, 1, n),
         "delta_run_exp": np.random.normal(0, 0.15, n),
     })
+    df["pitcher"] = df["pitcher_idx"] + 100
     return df
 
 
@@ -98,14 +100,27 @@ class TestBuildModel:
         assert "beta_stuff" not in rv_names
 
 
-class TestDiagnosticsFormat:
-    """Test that diagnostic functions handle edge cases gracefully."""
+class TestPitcherLabels:
+    """Effects have to land on the right pitcher."""
 
-    def test_get_pitcher_effects_with_map(self):
-        """Reverse map should work when pitcher_map is provided."""
-        # This tests the logic, not actual inference data
-        pitcher_map = {100: 0, 200: 1, 300: 2}
-        reverse = {v: k for k, v in pitcher_map.items()}
-        assert reverse[0] == 100
-        assert reverse[1] == 200
-        assert reverse[2] == 300
+    def test_coords_are_pitcher_ids(self, model_ready_df):
+        df, _ = create_pitcher_index(model_ready_df)
+        model, _ = build_model(df, sample=False)
+        assert list(model.coords["pitcher"]) == sorted(df["pitcher"].unique())
+
+    def test_effects_are_labeled_by_id_after_sorting(self):
+        # Pitcher 300 is best and 100 is worst, so sorting reverses the order.
+        draws = np.random.default_rng(0).normal([0.02, 0.0, -0.02], 0.001, (2, 200, 3))
+        idata = az.from_dict(
+            posterior={"alpha_pitcher": draws},
+            coords={"pitcher": [100, 200, 300]},
+            dims={"alpha_pitcher": ["pitcher"]},
+        )
+        effects = get_pitcher_effects(idata)
+        assert list(effects.index) == [300, 200, 100]
+        assert effects.loc[300, "mean"] == pytest.approx(-0.02, abs=0.001)
+
+    def test_gap_in_index_is_refused(self, model_ready_df):
+        df = model_ready_df[model_ready_df["pitcher_idx"] != 2]
+        with pytest.raises(ValueError, match="gaps"):
+            build_model(df, sample=False)

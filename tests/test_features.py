@@ -16,6 +16,7 @@ from src.features import (
     add_location_zone,
     add_platoon_advantage,
     add_stuff_composite,
+    build_model_matrix,
     create_pitcher_index,
 )
 
@@ -157,3 +158,13 @@ class TestPitcherIndex:
     def test_no_nans(self, sample_df):
         df, _ = create_pitcher_index(sample_df)
         assert df["pitcher_idx"].notna().all()
+
+
+class TestBuildModelMatrix:
+    def test_index_has_no_gaps_when_a_pitcher_loses_every_row(self, sample_df):
+        """A pitcher with no spin data at all used to leave a hole in the index."""
+        df = sample_df.copy()
+        df.loc[df["pitcher"] == 200, "release_spin_rate"] = np.nan
+        out, _ = build_model_matrix(df)
+        assert sorted(out["pitcher_idx"].unique()) == [0, 1, 2]
+        assert set(out.attrs["pitcher_map"]) == {100, 300, 400}
