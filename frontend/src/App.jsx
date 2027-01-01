@@ -65,7 +65,7 @@ const MovementTooltip = ({ active, payload }) => {
       </div>
       <div>
         Velo: <span style={{ color: "#f59e0b" }}>{d.velo} mph</span> &nbsp;
-        Spin: <span style={{ color: "#f59e0b" }}>{d.spin} rpm</span>
+        Spin: <span style={{ color: "#f59e0b" }}>{d.spin != null ? `${d.spin} rpm` : "not tracked"}</span>
       </div>
       <div>
         Usage: <span style={{ color: "#a78bfa" }}>{(d.usage * 100).toFixed(0)}%</span>
@@ -203,6 +203,11 @@ export default function App() {
       .sort((a, b) => a.posteriorMean - b.posteriorMean);
   }, [data]);
 
+  // Keep the arrow-key choice in view.
+  useEffect(() => {
+    document.getElementById(`result-${highlight}`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight]);
+
   const filteredPitchers = useMemo(() => {
     if (!data) return [];
     const q = plain(searchQuery.trim());
@@ -320,6 +325,7 @@ export default function App() {
                   filteredPitchers.map((name, i) => (
                     <div
                       key={name}
+                      id={`result-${i}`}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         setSelectedPitcher(name);

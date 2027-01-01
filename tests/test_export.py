@@ -96,6 +96,8 @@ def test_readme_numbers_match_the_model(payload):
     assert round(h["expected_false_calls"]) == 1
     assert h["colorado_in_worse"] == 6 and "Six of the 13" in readme
     assert f"{nc['better']} better and {nc['worse']} worse" in readme
+    busy = h["only_300_up"]
+    assert f"{busy['better']} better and {busy['worse']} worse, because" in readme
     assert f"a spread of {nc['spread_per_100']:.2f}" in readme
     assert f"average {h['raw_under_300']:+.2f}" in readme
     assert f"averages {h['raw_300_up']:+.2f}" in readme

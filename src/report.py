@@ -54,6 +54,7 @@ def headline(payload: dict) -> dict:
         "expected_false_calls": float((1 - better).sum() + worse.sum()),
         "colorado_in_worse": int((pitchers.loc[worse.index, "team"] == "COL").sum()),
         "without_colorado": refit_subset(payload, pitchers[pitchers["team"] != "COL"]),
+        "only_300_up": refit_subset(payload, high),
         "raw_under_300": 100 * np.average(low["rawMeanDRE"], weights=low["nPitches"]),
         "raw_300_up": 100 * np.average(high["rawMeanDRE"], weights=high["nPitches"]),
         "best": pitchers.sort_values("posteriorMean").head(10),
@@ -84,6 +85,8 @@ def main() -> None:
     print(f"Expected mistakes in those calls: {h['expected_false_calls']:.1f}")
     print(f"Without Colorado:                 {nc['better']} better, {nc['worse']} worse, "
           f"spread {nc['spread_per_100']:.2f}")
+    print(f"Only 300 or more pitches:         {h['only_300_up']['better']} better, "
+          f"{h['only_300_up']['worse']} worse")
     print(f"Raw mean under 300 pitches:       {h['raw_under_300']:+.2f}")
     print(f"Raw mean at 300 or more:          {h['raw_300_up']:+.2f}")
     for label in ("best", "worst", "best_raw"):

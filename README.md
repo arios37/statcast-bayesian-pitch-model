@@ -17,17 +17,19 @@ Each pitcher's raw average gets pulled toward the league by the amount the data 
 Run value is the change in expected runs on each pitch. Negative is good for the pitcher. Everything
 here is per 100 pitches unless I say otherwise.
 
-- **Pitchers really do differ.** The spread between them is about 0.60 runs per 100 pitches, with a
-  94% interval of 0.52 to 0.68. Over a starter's full season that is about 17 runs. On one pitch it
-  is nothing. A single pitch varies by 0.225 runs, and the spread is 0.006.
+- **Pitchers really do differ.** The spread between them, one standard deviation, is
+  about 0.60 runs per 100 pitches, with a 94% interval of 0.52 to 0.68. Over a starter's full season
+  that is about 17 runs. On one pitch it is nothing. A single pitch varies by 0.225 runs, and the
+  spread is 0.006.
 - **It takes about 1,400 pitches to trust a pitcher's own number as much as the league's.** The 94%
   interval is about 1,100 to 1,900. That is half a season for a starter and more than a full one for
   most relievers.
 - **Only a few stand out.** I fit 803 pitchers. 25 of them each have a better than 95% chance of
   being better than average, and 13 of being worse. Expect about one of those 38 calls to be wrong.
   Average means the average pitcher, with everyone counted once.
-- **Ballpark matters to that list.** Six of the 13 pitched for Colorado. Leave Colorado out and it is
-  19 better and 4 worse, with a spread of 0.53.
+- **That list depends on who is in the league.** Six of the 13 pitched for Colorado. Leave Colorado out
+  and it is 19 better and 4 worse, with a spread of 0.53. Keep only pitchers with 300 or more pitches
+  and it is 15 better and 14 worse, because the average pitcher they face gets better.
 
 | Pitcher | Pitches | Raw | Pooled | 90% interval |
 |---|---:|---:|---:|---:|
@@ -43,8 +45,8 @@ three times as many pitches.
 
 ![Best and worst pitchers after pooling](figures/pitcher_effects.png)
 
-Five of the ten worst pitched for Colorado. That is Coors Field at work, at least in part. The model
-does not adjust for ballpark.
+Five of the ten worst pitched for Colorado. That is probably Coors Field, at least in
+part. The model does not adjust for ballpark, and I have not split home and road.
 
 ![Raw means against pooled estimates](figures/shrinkage_plot.png)
 
@@ -57,7 +59,7 @@ mu                     ~  Normal(0, 0.1^2)
 tau                    ~  HalfNormal(0.05)
 ```
 
-`tau` is the real spread between pitchers. The model learns it from the whole league, then uses it
+`tau` is the real spread between pitchers, as a standard deviation. The model learns it from the whole league, then uses it
 to decide how hard to pull each pitcher.
 
 With no other inputs, a pitcher's pitch count and average carry all the information. So the full
@@ -103,6 +105,7 @@ single pitch.
 
 - **No adjustment for ballpark, defense, catcher or opponent.** A pitcher's number includes all of
   them.
+- **One team per pitcher.** Anyone traded in 2025 carries a single team label for the whole season.
 - **I haven't tested it on new data.** The right test is whether first-half estimates predict the
   second half better than raw averages do. That needs the pitch-level download.
 - **Two games are missing.** My download started March 20 and skipped the Tokyo games on March 18
