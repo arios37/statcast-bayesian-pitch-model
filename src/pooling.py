@@ -11,10 +11,12 @@ The model, for pitcher j with n_j pitches and mean run value ybar_j:
 With a Normal likelihood and no covariates, a pitcher's pitch count and mean
 carry all the information, so the whole season fits without MCMC. mu and alpha
 integrate out in closed form. tau does not, so it goes on a grid and every
-result is averaged over it.
+result is averaged over it. "League mean" here is the average pitcher, with
+everyone counted once, not the average pitch.
 
 The priors on mu and tau match src/model.py. sigma is the pitch-level standard
-deviation, treated as known: 700K pitches pin it down to about 0.0002.
+deviation, treated as known and the same for everyone. 700K pitches pin it down
+far more tightly than anything else here.
 """
 
 from __future__ import annotations

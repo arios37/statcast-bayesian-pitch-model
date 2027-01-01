@@ -26,9 +26,20 @@ ROOT = Path(__file__).resolve().parent.parent
 POSTERIORS_JSON = ROOT / "frontend" / "public" / "data" / "posteriors.json"
 
 MIN_PITCHES = 10
-# Position players who pitch in blowouts lob it in. Every real pitcher in 2025
-# had a pitch that averaged more than this. Most position players did not.
+# Position players who pitch in blowouts mostly lob it in. Anyone whose fastest
+# pitch averages less than this is treated as one.
 LOB_MPH = 80.0
+# These hitters threw harder than that in 2025.
+HARD_THROWING_HITTERS = {
+    676701,  # Alan Trejo
+    683766,  # Christian Koss
+    656896,  # Emmanuel Rivera
+    571771,  # Enrique Hernández
+    596142,  # Gary Sánchez
+    669707,  # Jared Triolo
+    640902,  # Jhonny Pereda
+    676609,  # José Caballero
+}
 
 
 def load_summary(path: Path = POSTERIORS_JSON) -> dict:
@@ -85,6 +96,7 @@ def recompute_summary(payload: dict, pitches: pd.DataFrame) -> dict:
             "totalPitches": len(pitches),
             "totalPitchers": len(pitchers),
             "pitchSD": round(float(pitches["delta_run_exp"].std()), 4),
+            "statcastPulled": pd.Timestamp.now().date().isoformat(),
         },
         "pitchers": pitchers,
     }
@@ -103,6 +115,7 @@ def refit(payload: dict) -> tuple[dict, PooledFit]:
     ybar = np.array([p["rawMeanDRE"] for p in records])
     lob = np.array([
         max((pt["velo"] for pt in p["pitches"].values()), default=0.0) < LOB_MPH
+        or p["pitcherId"] in HARD_THROWING_HITTERS
         for p in records
     ])
 

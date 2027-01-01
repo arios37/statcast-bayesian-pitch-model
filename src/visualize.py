@@ -241,7 +241,6 @@ def best_and_worst_plot(payload: dict, each: int = 12) -> plt.Figure:
 
 def posterior_predictive_check(
     idata: az.InferenceData,
-    y_obs: np.ndarray,
     figsize: tuple[int, int] = (10, 5),
 ) -> plt.Figure:
     """

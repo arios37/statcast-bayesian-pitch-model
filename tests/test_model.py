@@ -11,6 +11,7 @@ import arviz as az
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import halfnorm, norm
 
 from src.features import create_pitcher_index
 from src.model import build_model, get_pitcher_effects
@@ -98,6 +99,42 @@ class TestBuildModel:
         model, _ = build_model(df, sample=False)
         rv_names = {rv.name for rv in model.free_RVs}
         assert "beta_stuff" not in rv_names
+
+
+def test_density_matches_the_model_written_out_by_hand(model_ready_df):
+    """
+    Compare the PyMC graph with the same model in scipy at a random point.
+
+    Any wrong sign, missing term, wrong index or wrong prior changes the number.
+    """
+    df = model_ready_df
+    rng = np.random.default_rng(3)
+    model, _ = build_model(df, sample=False)
+    columns = {
+        "beta_velo": "release_speed", "beta_hmov": "pfx_x", "beta_vmov": "pfx_z",
+        "beta_loc_x": "plate_x", "beta_loc_z": "plate_z", "beta_count": "count_leverage",
+        "beta_platoon": "platoon_adv", "beta_stuff": "stuff_composite",
+        "beta_spin": "release_spin_rate",
+    }
+    beta = {name: rng.normal(0, 0.05) for name in columns}
+    offset = rng.normal(size=5)
+    mu_alpha, sigma_alpha, sigma = 0.01, 0.03, 0.2
+    point = {
+        **beta, "mu_alpha": mu_alpha, "alpha_pitcher_offset": offset,
+        "sigma_alpha_log__": np.log(sigma_alpha), "sigma_log__": np.log(sigma),
+    }
+
+    mu = mu_alpha + sigma_alpha * offset[df["pitcher_idx"]]
+    mu = mu + sum(beta[name] * df[col].to_numpy() for name, col in columns.items())
+    expected = (
+        norm.logpdf(df["delta_run_exp"], mu, sigma).sum()
+        + norm.logpdf(list(beta.values()), 0, 0.1).sum()
+        + norm.logpdf(mu_alpha, 0, 0.1)
+        + norm.logpdf(offset).sum()
+        + halfnorm.logpdf(sigma_alpha, scale=0.05)
+        + halfnorm.logpdf(sigma, scale=0.1)
+    )
+    assert model.compile_logp(jacobian=False)(point) == pytest.approx(expected, rel=1e-8)
 
 
 class TestPitcherLabels:

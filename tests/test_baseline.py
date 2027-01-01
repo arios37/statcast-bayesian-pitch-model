@@ -78,3 +78,9 @@ class TestRunAllBaselines:
         expected = ["Model", "RMSE", "MAE", "R-squared", "CV RMSE (mean)", "CV R-squared"]
         for col in expected:
             assert col in comparison.columns
+
+    def test_cross_validated_r2_exposes_overfitting(self, baseline_df):
+        """The target is pure noise, so trees look good in sample and bad out of it."""
+        row = run_all_baselines(baseline_df, cv_folds=3).set_index("Model").loc["Random Forest"]
+        assert row["R-squared"] > 0.5
+        assert row["CV R-squared"] < 0.05

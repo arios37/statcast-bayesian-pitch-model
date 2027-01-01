@@ -168,3 +168,34 @@ class TestBuildModelMatrix:
         out, _ = build_model_matrix(df)
         assert sorted(out["pitcher_idx"].unique()) == [0, 1, 2]
         assert set(out.attrs["pitcher_map"]) == {100, 300, 400}
+
+
+class TestExactValues:
+    """Hand-worked cases. Each would catch a swapped column or a moved edge."""
+
+    def test_count_leverage(self):
+        df = add_count_leverage(pd.DataFrame({"balls": [3, 0, 1], "strikes": [0, 2, 2]}))
+        assert df["count_leverage"].tolist() == [-0.45, 0.35, 0.2]
+
+    def test_base_state(self):
+        df = add_base_state(pd.DataFrame({"on_1b": [1, 0, 0], "on_2b": [0, 1, 0], "on_3b": [0, 0, 1]}))
+        assert df["base_state"].tolist() == [1, 2, 4]
+
+    def test_zone_edges(self):
+        df = add_location_zone(pd.DataFrame({
+            "plate_x": [0.5, 0.51, -0.83, 0.84, 1.1, 1.11, 0.0, 0.0, 0.0, 0.0],
+            "plate_z": [2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 1.8, 1.5, 1.2, 1.19],
+        }))
+        assert df["zone"].tolist() == [
+            "heart", "edge", "edge", "chase", "chase", "waste", "heart", "edge", "chase", "waste",
+        ]
+
+    def test_stuff_rises_with_speed_and_movement(self):
+        df = add_stuff_composite(pd.DataFrame({
+            "pitch_type": ["FF"] * 3,
+            "release_speed": [90.0, 95.0, 100.0],
+            "pfx_x": [0.3, 0.6, 0.9],
+            "pfx_z": [0.4, 0.8, 1.2],
+        }))
+        assert df["total_movement"].tolist() == pytest.approx([0.5, 1.0, 1.5])
+        assert df["stuff_composite"].tolist() == pytest.approx([-1, 0, 1])

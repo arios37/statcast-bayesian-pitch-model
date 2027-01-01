@@ -25,7 +25,9 @@ def payload():
 
 def test_committed_file_matches_a_fresh_refit(payload):
     fresh, _ = refit(payload)
-    assert fresh["league"] == pytest.approx(payload["league"], abs=2e-6)
+    league, old_league = dict(fresh["league"]), dict(payload["league"])
+    assert league.pop("spread94") == pytest.approx(old_league.pop("spread94"), abs=2e-6)
+    assert league == pytest.approx(old_league, abs=2e-6)
     for name, old in payload["pitchers"].items():
         new = fresh["pitchers"][name]
         assert new["ci90"] == pytest.approx(old["ci90"], abs=2e-6)
@@ -78,16 +80,28 @@ def test_recompute_from_pitches_matches_ids_and_units(payload):
 
 
 def test_readme_numbers_match_the_model(payload):
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    lines = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = " ".join(lines.split())
     h = headline(payload)
-    assert f"{h['pitchers']} pitchers" in readme
-    assert f"about {h['spread_per_100']:.1f} runs per 100 pitches" in readme
-    assert f"{round(h['half_trust_pitches'], -2):,.0f} pitches" in readme
-    assert f"{h['clearly_better']} pitchers" in readme
-    assert f"{h['clearly_worse']} are clearly worse" in readme
+    nc = h["without_colorado"]
+    assert f"I fit {h['pitchers']} pitchers" in readme
+    assert f"about {h['spread_per_100']:.2f} runs per 100 pitches" in readme
+    assert "interval of {:.2f} to {:.2f}".format(*h["spread94_per_100"]) in readme
+    assert f"about {round(h['half_trust_pitches'], -2):,.0f} pitches" in readme
+    lo, hi = (round(x, -2) for x in h["half_trust_94"])
+    assert f"about {lo:,.0f} to {hi:,.0f}" in readme
+    assert f"{h['better']} of them each" in readme
+    assert f"and {h['worse']} of being worse" in readme
+    assert f"those {h['better'] + h['worse']} calls" in readme
+    assert round(h["expected_false_calls"]) == 1
+    assert h["colorado_in_worse"] == 6 and "Six of the 13" in readme
+    assert f"{nc['better']} better and {nc['worse']} worse" in readme
+    assert f"a spread of {nc['spread_per_100']:.2f}" in readme
+    assert f"average {h['raw_under_300']:+.2f}" in readme
+    assert f"averages {h['raw_300_up']:+.2f}" in readme
 
     rows = re.findall(r"^\| ([^|]+) \| ([\d,]+) \| ([+-][\d.]+) \| ([+-][\d.]+) \| "
-                      r"([+-][\d.]+) to ([+-][\d.]+) \|$", readme, re.M)
+                      r"([+-][\d.]+) to ([+-][\d.]+) \|$", lines, re.M)
     assert len(rows) == 6
     for name, n, raw, pooled, lo, hi in rows:
         p = payload["pitchers"][name]

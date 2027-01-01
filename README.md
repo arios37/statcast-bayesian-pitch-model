@@ -3,9 +3,9 @@
 [![CI](https://github.com/arios37/statcast-bayesian-pitch-model/actions/workflows/ci.yml/badge.svg)](https://github.com/arios37/statcast-bayesian-pitch-model/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Jose Espada threw 29 pitches in 2025 and had the best run value per pitch of anyone who threw at
-least 10. Nobody thinks he was the best pitcher in baseball. This project works out how much of a
-pitcher's run value to believe, given how many pitches he threw.
+Jose Espada threw 29 pitches in 2025 and had the best run value per pitch of any pitcher who threw
+at least 10. Nobody thinks he was the best pitcher in baseball. This project works out how much of a
+pitcher's run value to believe, given the number of pitches.
 
 It uses 709,144 Statcast pitches from the 2025 regular season and a Bayesian hierarchical model.
 Each pitcher's raw average gets pulled toward the league by the amount the data calls for.
@@ -14,27 +14,32 @@ Each pitcher's raw average gets pulled toward the league by the amount the data 
 
 ## What I found
 
-Run value is the change in expected runs on each pitch. Negative is good for the pitcher.
+Run value is the change in expected runs on each pitch. Negative is good for the pitcher. Everything
+here is per 100 pitches unless I say otherwise.
 
-- **Pitchers really do differ, but not by much.** The spread between them is about 0.6 runs per 100
-  pitches (94% interval 0.52 to 0.69). A single pitch varies by 22.5 runs per 100, so almost
-  everything you see on one pitch is noise.
-- **It takes about 1,400 pitches to trust a pitcher's own number as much as the league's.** That is
-  about half a season for a starter and more than a full one for most relievers.
-- **Only a few stand out.** I fit 811 pitchers. The model is at least 95% sure that 26 pitchers were
-  better than average, and 13 are clearly worse.
+- **Pitchers really do differ.** The spread between them is about 0.60 runs per 100 pitches, with a
+  94% interval of 0.52 to 0.68. Over a starter's full season that is about 17 runs. On one pitch it
+  is nothing. A single pitch varies by 0.225 runs, and the spread is 0.006.
+- **It takes about 1,400 pitches to trust a pitcher's own number as much as the league's.** The 94%
+  interval is about 1,100 to 1,900. That is half a season for a starter and more than a full one for
+  most relievers.
+- **Only a few stand out.** I fit 803 pitchers. 25 of them each have a better than 95% chance of
+  being better than average, and 13 of being worse. Expect about one of those 38 calls to be wrong.
+  Average means the average pitcher, with everyone counted once.
+- **Ballpark matters to that list.** Six of the 13 pitched for Colorado. Leave Colorado out and it is
+  19 better and 4 worse, with a spread of 0.53.
 
 | Pitcher | Pitches | Raw | Pooled | 90% interval |
 |---|---:|---:|---:|---:|
-| Tarik Skubal | 2,849 | -1.80 | -1.19 | -1.77 to -0.61 |
-| Aroldis Chapman | 917 | -2.53 | -0.97 | -1.76 to -0.19 |
-| Nathan Eovaldi | 1,919 | -1.68 | -0.94 | -1.60 to -0.30 |
-| Yoshinobu Yamamoto | 2,717 | -1.46 | -0.94 | -1.53 to -0.36 |
-| Trevor Rogers | 1,627 | -1.80 | -0.94 | -1.63 to -0.26 |
-| Jose Espada | 29 | -5.83 | -0.06 | -1.05 to +0.93 |
+| Tarik Skubal | 2,849 | -1.80 | -1.18 | -1.76 to -0.61 |
+| Aroldis Chapman | 917 | -2.53 | -0.96 | -1.75 to -0.19 |
+| Nathan Eovaldi | 1,919 | -1.68 | -0.94 | -1.59 to -0.29 |
+| Yoshinobu Yamamoto | 2,717 | -1.46 | -0.94 | -1.52 to -0.36 |
+| Trevor Rogers | 1,627 | -1.80 | -0.94 | -1.62 to -0.26 |
+| Jose Espada | 29 | -5.83 | -0.06 | -1.04 to +0.92 |
 
-Runs per 100 pitches. Chapman's raw number beats Skubal's. Skubal still ranks first, because he did
-it over three times as many pitches.
+Chapman's raw number beats Skubal's. Skubal still ranks first, on
+three times as many pitches.
 
 ![Best and worst pitchers after pooling](figures/pitcher_effects.png)
 
@@ -69,8 +74,10 @@ I first built a pitch-level regression in PyMC. It uses velocity, spin, movement
 platoon side, with a random effect for each pitcher. It ran on 50,000 pitches from the 100 busiest
 pitchers. I kept it, because what it gets wrong is useful.
 
-- **It finds nothing it can be sure of.** Every one of the seven effects I saved has a 94% interval
-  that includes zero.
+- **It finds nothing clear at that size.** I saved seven of its nine effects, and all seven have a 94%
+  interval that includes zero. Stuff and spin weren't saved. Across all 709,144 pitches, same-side
+  matchups come out 0.0034 runs better for the pitcher, so small effects are there. 50,000 pitches is
+  too few to see them.
 - **It doesn't look like the data.** Real run values pile up near zero with a long right tail. The
   model draws a bell curve.
 
@@ -78,9 +85,10 @@ pitchers. I kept it, because what it gets wrong is useful.
 
 - **It treats location as a straight line.** A strike zone isn't one. Pitches on the edge average
   -0.030 runs and pitches way outside average +0.033. That gap is ten times the spread between
-  pitchers, and the regression can't see it.
+  pitchers, and a straight line can't show it.
 
-Standard machine learning says the same thing. This is 3-fold cross-validation on 50,000 pitches:
+Machine learning baselines do find some of that curve, but not much. This is 3-fold cross-validation
+on 50,000 pitches:
 
 | Model | R² in sample | R² out of sample |
 |---|---:|---:|
@@ -99,10 +107,12 @@ single pitch.
   second half better than raw averages do. That needs the pitch-level download.
 - **Two games are missing.** My download started March 20 and skipped the Tokyo games on March 18
   and 19. The code is fixed. The committed data isn't.
-- **Good pitchers throw more.** The model assumes skill and pitch count are unrelated. They aren't,
-  so it is a little too kind to pitchers with few pitches.
-- **Position players are spotted by speed.** Anyone whose fastest pitch averages under 80 mph is left
-  out of the league numbers. A few who throw harder still get in.
+- **Don't trust the intervals under 300 pitches.** The model assumes skill and pitch count are
+  unrelated. Pitchers under 300 average +1.24, and everyone else averages -0.07. Some of that is
+  worse pitchers, and some is bad luck getting a pitcher sent down. This data can't split the two.
+- **Position players are left out of the league numbers.** I drop anyone whose fastest pitch averages
+  under 80 mph, plus eight hitters I picked out by hand.
+- **One noise level for everyone.** The model gives every pitcher the same pitch-to-pitch variance.
 - **The out-of-sample R² values come from saved output.** I worked them out from the cross-validated
   errors in notebook 04.
 
