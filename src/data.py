@@ -53,11 +53,15 @@ def pull_statcast_season(
     """
     Pull a full season of Statcast data in ~2-week chunks.
 
+    Raises if any chunk fails, so a partial season never reaches the cache.
+
     pybaseball caps single queries at ~40 days, so we chunk it.
     Returns raw dataframe before any cleaning.
     """
     if start_dt is None:
-        start_dt = f"{year}-03-20"  # spring training cutoff
+        # Early enough for season openers abroad. Tokyo was March 18-19 in 2025.
+        # clean_statcast() drops the spring training games this also picks up.
+        start_dt = f"{year}-03-15"
     if end_dt is None:
         end_dt = f"{year}-10-01"  # regular season end
 
@@ -65,6 +69,7 @@ def pull_statcast_season(
 
     # Pull in 14-day windows to stay under API limits
     chunks = []
+    failed = []
     current = pd.Timestamp(start_dt)
     end = pd.Timestamp(end_dt)
 
@@ -80,8 +85,13 @@ def pull_statcast_season(
                 chunks.append(chunk)
         except Exception as e:
             logger.warning("Failed chunk %s-%s: %s", current.date(), chunk_end.date(), e)
+            failed.append(f"{current.date()} to {chunk_end.date()}")
         current = chunk_end + pd.Timedelta(days=1)
 
+    # A season with a two-week hole looks fine and gives wrong answers.
+    # pybaseball caches the chunks that worked, so a second run only retries these.
+    if failed:
+        raise RuntimeError(f"Statcast pull failed for: {', '.join(failed)}. Run it again.")
     if not chunks:
         raise RuntimeError("No data returned from Statcast API")
 
