@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from src import data
 from src.data import KEEP_COLS, clean_statcast
 
 
@@ -112,3 +113,35 @@ class TestKeepCols:
         ]
         for col in required:
             assert col in KEEP_COLS, f"{col} missing from KEEP_COLS"
+
+
+def test_only_regular_season_survives(raw_statcast_df):
+    regular = raw_statcast_df[raw_statcast_df["game_type"] == "R"]
+    clean = clean_statcast(raw_statcast_df)
+    assert set(clean["pitcher"]) <= set(regular["pitcher"])
+    assert len(clean) <= len(regular) < len(raw_statcast_df)
+    assert clean["release_speed"].isin(regular["release_speed"]).all()
+
+
+class TestPullSeason:
+    def test_a_failed_chunk_stops_the_pull(self, monkeypatch):
+        """A season with a hole in it must not reach the cache."""
+        def fake(start_dt, end_dt):
+            if start_dt == "2025-04-12":
+                raise ConnectionError("down")
+            return pd.DataFrame({"game_type": ["R"]})
+
+        monkeypatch.setattr(data, "statcast", fake)
+        with pytest.raises(RuntimeError, match="2025-04-12"):
+            data.pull_statcast_season(2025, end_dt="2025-05-10")
+
+    def test_default_window_covers_the_tokyo_opener(self, monkeypatch):
+        starts = []
+
+        def fake(start_dt, end_dt):
+            starts.append(start_dt)
+            return pd.DataFrame({"game_type": ["R"]})
+
+        monkeypatch.setattr(data, "statcast", fake)
+        data.pull_statcast_season(2025)
+        assert min(starts) <= "2025-03-18"

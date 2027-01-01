@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Interactive Bayesian pitch model explorer for the 2024-25 LAD rotation",
+  "description": "Explorer for pooled pitcher run values, 2025 MLB season",
   "author": "Angel Rios",
   "scripts": {
     "dev": "vite",

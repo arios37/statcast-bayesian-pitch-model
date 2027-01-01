@@ -1,241 +1,168 @@
-# Bayesian Hierarchical Model for Pitch-Level Expected Run Value
+# How much do MLB pitchers really differ?
 
 [![CI](https://github.com/arios37/statcast-bayesian-pitch-model/actions/workflows/ci.yml/badge.svg)](https://github.com/arios37/statcast-bayesian-pitch-model/actions/workflows/ci.yml)
-[![Deploy](https://github.com/arios37/statcast-bayesian-pitch-model/actions/workflows/deploy.yml/badge.svg)](https://github.com/arios37/statcast-bayesian-pitch-model/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-A Bayesian hierarchical regression that estimates the expected run value of every pitch thrown in the 2025 MLB season, using Statcast tracking data from Baseball Savant. The model produces **posterior distributions**, not point estimates -- every prediction comes with calibrated uncertainty. Covers all 30 MLB teams and 864 pitchers.
+Jose Espada threw 29 pitches in 2025 and had the best run value per pitch of any pitcher who threw
+at least 10. Nobody thinks he was the best pitcher in baseball. This project works out how much of a
+pitcher's run value to believe, given the number of pitches.
 
-**[Live App](https://arios37.github.io/statcast-bayesian-pitch-model/)** -- search any pitcher, explore their arsenal, posterior distribution, team shrinkage, and count leverage.
+It uses 709,144 Statcast pitches from the 2025 regular season and a Bayesian hierarchical model.
+Each pitcher's raw average gets pulled toward the league by the amount the data calls for.
 
----
+**[Look up any pitcher in the live app](https://arios37.github.io/statcast-bayesian-pitch-model/)**
 
-## Interactive Explorer
+## What I found
 
-The React frontend lets you search any of the 864 MLB pitchers and explore four views:
+Run value is the change in expected runs on each pitch. Negative is good for the pitcher. Everything
+here is per 100 pitches unless I say otherwise.
 
-| Tab | What It Shows |
-|-----|--------------|
-| **Arsenal** | Pitch movement scatter (horizontal vs. vertical break) with velocity, spin, usage, and DRE per pitch type |
-| **Posterior** | Full posterior distribution of the pitcher's random intercept (alpha) with credible intervals and reference lines |
-| **Shrinkage** | Team-level Bayesian shrinkage plot showing how partial pooling pulls raw means toward the league hyperprior |
-| **Count Leverage** | Expected delta run value by ball-strike count using the pitcher's best pitch in each state |
+- **Pitchers really do differ.** The spread between them, one standard deviation, is
+  about 0.60 runs per 100 pitches, with a 94% interval of 0.52 to 0.68. Over a starter's full season
+  that is about 17 runs. On one pitch it is nothing. A single pitch varies by 0.225 runs, and the
+  spread is 0.006.
+- **It takes about 1,400 pitches to trust a pitcher's own number as much as the league's.** The 94%
+  interval is about 1,100 to 1,900. That is half a season for a starter and more than a full one for
+  most relievers.
+- **Only a few stand out.** I fit 803 pitchers. 25 of them each have a better than 95% chance of
+  being better than average, and 13 of being worse. Expect about one of those 38 calls to be wrong.
+  Average means the average pitcher, with everyone counted once.
+- **That list depends on who is in the league.** Six of the 13 pitched for Colorado. Leave Colorado out
+  and it is 19 better and 4 worse, with a spread of 0.53. Keep only pitchers with 300 or more pitches
+  and it is 15 better and 14 worse, because the average pitcher they face gets better.
 
-Stat chips show team, ERA, IP, pitch count, posterior mean, 90% credible interval, and whether the estimate comes from MCMC or conjugate update.
+| Pitcher | Pitches | Raw | Pooled | 90% interval |
+|---|---:|---:|---:|---:|
+| Tarik Skubal | 2,849 | -1.80 | -1.18 | -1.76 to -0.61 |
+| Aroldis Chapman | 917 | -2.53 | -0.96 | -1.75 to -0.19 |
+| Nathan Eovaldi | 1,919 | -1.68 | -0.94 | -1.59 to -0.29 |
+| Yoshinobu Yamamoto | 2,717 | -1.46 | -0.94 | -1.52 to -0.36 |
+| Trevor Rogers | 1,627 | -1.80 | -0.94 | -1.62 to -0.26 |
+| Jose Espada | 29 | -5.83 | -0.06 | -1.04 to +0.92 |
 
----
+Chapman's raw number beats Skubal's. Skubal still ranks first, on
+three times as many pitches.
 
-## Results
+![Best and worst pitchers after pooling](figures/pitcher_effects.png)
 
-### Posterior Predictive Check
+Five of the ten worst pitched for Colorado. That is probably Coors Field, at least in
+part. The model does not adjust for ballpark, and I have not split home and road.
 
-The model's posterior predictive distribution (blue) envelopes the observed `delta_run_exp` distribution (black), confirming the model captures the data-generating process.
+![Raw means against pooled estimates](figures/shrinkage_plot.png)
 
-![Posterior Predictive Check](figures/ppc.png)
-
-### Shrinkage Plot
-
-Partial pooling in action. High-volume pitchers stay near the diagonal (little shrinkage). Low-volume pitchers are pulled toward the league mean (strong shrinkage). This is the core value proposition of hierarchical modeling over raw averages.
-
-![Shrinkage Plot](figures/shrinkage_plot.png)
-
-### Fixed Effects (Posterior Forest)
-
-Standardized coefficients with 94% HDI. Coefficients with intervals entirely away from zero represent clear effects. Magnitudes are directly comparable because all predictors are standardized.
-
-![Fixed Effects Forest](figures/fixed_effects_forest.png)
-
-### Pitcher Random Effects (Top 40)
-
-Each pitcher's posterior intercept distribution. Tight intervals = high-volume, reliable estimate. Wide intervals = low-volume, heavily regularized by the hierarchical prior.
-
-![Pitcher Effects Forest](figures/pitcher_effects_forest.png)
-
----
-
-## What This Does
-
-A four-stage pipeline from raw Statcast data to Bayesian inference, plus a React frontend for exploration:
-
-| Stage | What Happens | Key Output |
-|-------|-------------|------------|
-| **Extract** | Pull 700K+ pitches from Baseball Savant via `pybaseball` | Raw Statcast DataFrame |
-| **Engineer** | Build model features: platoon splits, count leverage, stuff composite, location zones, base state | Scaled feature matrix with pitcher indices |
-| **Model** | Fit PyMC hierarchical regression with pitcher random intercepts, NUTS sampling | ArviZ InferenceData with posterior + posterior predictive |
-| **Export** | Extract MCMC traces + compute conjugate posteriors for all 864 pitchers | `posteriors.json` consumed by the frontend |
-| **Visualize** | React app with searchable pitcher explorer, four interactive chart tabs | Deployed to GitHub Pages |
-
----
-
-## Features Engineered
-
-| Feature | Description | Baseball Rationale |
-|---------|-------------|-------------------|
-| Platoon advantage | Binary flag: same-hand pitcher-batter matchup | RHP vs RHB is a fundamentally different at-bat than RHP vs LHB |
-| Count leverage | Numeric encoding of the 12 ball-strike states | A 3-0 pitch and a 0-2 pitch have completely different run expectancy implications |
-| Stuff composite | Z-scored velocity + horizontal/vertical movement within pitch type | A 95 mph fastball with 18" of induced vertical break is elite stuff regardless of era |
-| Location zones | Heart / edge / chase / waste classification from plate coordinates | Middle-middle fastballs and low-and-away sliders produce categorically different outcomes |
-| Base state | Integer 0-7 encoding of all 8 runner configurations | Runners on base shift the entire run expectancy landscape for every pitch |
-
----
-
-## Model Specification
+## How it works
 
 ```
-y ~ Normal(mu, sigma)
-
-mu = alpha_pitcher[j] + X * beta
-
-alpha_pitcher[j] ~ Normal(mu_alpha, sigma_alpha)   # pitcher random effects
-mu_alpha ~ Normal(0, 0.1)                           # league-level mean
-sigma_alpha ~ HalfNormal(0.05)                      # between-pitcher variance
-
-beta ~ Normal(0, 0.1)                               # fixed effects (10 predictors)
-sigma ~ HalfNormal(0.1)                             # observation noise
+raw mean of pitcher j  ~  Normal(alpha_j, sigma^2 / n_j)
+alpha_j                ~  Normal(mu, tau^2)
+mu                     ~  Normal(0, 0.1^2)
+tau                    ~  HalfNormal(0.05)
 ```
 
-Non-centered parameterization (`alpha_pitcher = mu_alpha + sigma_alpha * offset`) for clean MCMC geometry. Sampled with NUTS, 4 chains, 1000 draws + 500 tune.
+`tau` is the real spread between pitchers, as a standard deviation. The model learns it from the whole league, then uses it
+to decide how hard to pull each pitcher.
 
-### Why Hierarchical
+With no other inputs, a pitcher's pitch count and average carry all the information. So the full
+season fits in under a second with no sampling. `mu` and `alpha` integrate out on paper, and `tau`
+goes on a grid. The code is in [src/pooling.py](src/pooling.py).
 
-MLB has ~800 pitchers in a season. Some throw 3,000+ pitches. Some throw 50. A model that treats each pitcher independently will overfit on the small samples and miss the signal on the large ones. Hierarchical modeling solves this by borrowing strength across the population. The math handles what your intuition already knows: a guy who threw 50 pitches and looked elite probably isn't actually that elite. The model knows how much to trust each sample.
+I check it three ways in [tests/test_pooling.py](tests/test_pooling.py): against brute-force
+integration, against random draws, and on simulated leagues where I know the truth. There the 90%
+intervals hold the true value about 90% of the time, even when the fake pitches are heavily skewed.
 
-### Conjugate Updates for Non-Subsample Pitchers
+## What didn't work
 
-The MCMC model runs on a subsample of pitchers. The remaining 800+ pitchers get their posteriors via conjugate normal-normal updating using the model's estimated hyperprior (mu_alpha, sigma_alpha). This is analytically equivalent to what MCMC would produce for this model structure and runs in milliseconds.
+I first built a pitch-level regression in PyMC. It uses velocity, spin, movement, location, count and
+platoon side, with a random effect for each pitcher. It ran on 50,000 pitches from the 100 busiest
+pitchers. I kept it, because what it gets wrong is useful.
 
----
+- **It finds nothing clear at that size.** I saved seven of its nine effects, and all seven have a 94%
+  interval that includes zero. Stuff and spin weren't saved. Across all 709,144 pitches, same-side
+  matchups come out 0.0034 runs better for the pitcher, so small effects are there. 50,000 pitches is
+  too few to see them.
+- **It doesn't look like the data.** Real run values pile up near zero with a long right tail. The
+  model draws a bell curve.
 
-## ML Baseline Comparison
+  ![Posterior predictive check](figures/ppc.png)
 
-The Bayesian model is compared against three frequentist baselines. The point isn't that Bayes wins on RMSE -- it's that the Bayesian model provides **full posterior distributions** while baselines give you a single number.
+- **It treats location as a straight line.** A strike zone isn't one. Pitches on the edge average
+  -0.030 runs and pitches way outside average +0.033. That gap is ten times the spread between
+  pitchers, and a straight line can't show it.
 
-| Model | RMSE | MAE | R-squared | CV RMSE (mean) | CV RMSE (std) |
-|-------|------|-----|-----------|----------------|---------------|
-| Linear Regression | 0.2223 | 0.1197 | 0.0004 | 0.2224 | 0.0015 |
-| Random Forest | 0.2073 | 0.1015 | 0.1311 | 0.2203 | 0.0013 |
-| Gradient Boosting | 0.2006 | 0.1012 | 0.1868 | 0.2229 | 0.0015 |
+Machine learning baselines do find some of that curve, but not much. This is 3-fold cross-validation
+on 50,000 pitches:
 
----
+| Model | R² in sample | R² out of sample |
+|---|---:|---:|
+| Linear regression | 0.001 | 0.000 |
+| Random forest | 0.136 | 0.021 |
+| Gradient boosting | 0.185 | 0.004 |
 
-## Diagnostics
+The in-sample column is what overfitting looks like. Out of sample, the best model explains 2% of a
+single pitch.
 
-Full MCMC diagnostic suite at every stage:
+## Limits
 
-| Check | Threshold | Purpose |
-|-------|-----------|---------|
-| R-hat | < 1.01 | Chain convergence -- all chains exploring the same posterior |
-| ESS (bulk) | > 400 | Effective sample size -- enough independent draws for reliable estimates |
-| Divergences | 0 | Sampler geometry -- no pathological regions in the posterior |
-| Posterior predictive | Visual | Model reproduces the observed `delta_run_exp` distribution |
-| Trace plots | Visual | Chains are mixing well, no stuck regions |
-| Shrinkage plot | Visual | Partial pooling behaves as expected across sample sizes |
+- **No adjustment for ballpark, defense, catcher or opponent.** A pitcher's number includes all of
+  them.
+- **One team per pitcher.** Anyone traded in 2025 carries a single team label for the whole season.
+- **I haven't tested it on new data.** The right test is whether first-half estimates predict the
+  second half better than raw averages do. That needs the pitch-level download.
+- **Two games are missing.** My download started March 20 and skipped the Tokyo games on March 18
+  and 19. The code is fixed. The committed data isn't.
+- **Don't trust the intervals under 300 pitches.** The model assumes skill and pitch count are
+  unrelated. Pitchers under 300 average +1.24, and everyone else averages -0.07. Some of that is
+  worse pitchers, and some is bad luck getting a pitcher sent down. This data can't split the two.
+- **Position players are left out of the league numbers.** I drop anyone whose fastest pitch averages
+  under 80 mph, plus eight hitters I picked out by hand.
+- **One noise level for everyone.** The model gives every pitcher the same pitch-to-pitch variance.
+- **The out-of-sample R² values come from saved output.** I worked them out from the cross-validated
+  errors in notebook 04.
 
----
+## Run it
 
-## Project Structure
-
-```
-statcast-bayesian-pitch-model/
-├── .github/
-│   └── workflows/
-│       ├── ci.yml                  # Ruff lint + pytest on push (Python 3.10, 3.11)
-│       └── deploy.yml              # Build React app + deploy to GitHub Pages
-├── frontend/
-│   ├── src/
-│   │   └── App.jsx                 # React app: search, arsenal, posterior, shrinkage, count leverage
-│   ├── public/
-│   │   └── data/
-│   │       └── posteriors.json     # 864 pitchers, all 30 teams, posterior + arsenal data
-│   ├── package.json
-│   └── vite.config.js
-├── notebooks/
-│   ├── 01_data_acquisition.ipynb         # Pull + clean 2025 Statcast data via pybaseball
-│   ├── 02_eda_and_feature_engineering.ipynb  # EDA visualizations + feature engineering
-│   ├── 03_bayesian_model.ipynb           # PyMC model build + MCMC sampling
-│   └── 04_results_and_diagnostics.ipynb  # Posteriors, baselines, Dodgers deep dive
-├── src/
-│   ├── data.py         # pybaseball pull, cleaning, parquet caching
-│   ├── features.py     # Platoon, count leverage, stuff composite, location zones
-│   ├── baseline.py     # ML baselines (Linear, RF, GBM) with cross-validation
-│   ├── model.py        # PyMC hierarchical model definition + diagnostics
-│   ├── visualize.py    # Pitch heatmaps, forest plots, posterior checks
-│   └── export_posteriors.py  # Extract MCMC traces + conjugate updates to JSON
-├── tests/
-│   ├── test_data.py        # Data pipeline validation
-│   ├── test_features.py    # Feature engineering (42 assertions)
-│   ├── test_baseline.py    # ML baseline output format checks
-│   └── test_model.py       # Model compilation, structure, coords
-├── figures/            # Generated visualizations (committed)
-├── data/               # Parquet + NetCDF files (gitignored, ~200MB)
-├── Makefile            # test, lint, clean, export, frontend-build, deploy
-├── pyproject.toml      # Dependencies + ruff/pytest config
-├── LICENSE             # MIT
-└── README.md
-```
-
----
-
-## Quick Start
-
-### Backend (Model + Data Pipeline)
+Python 3.10 or newer.
 
 ```bash
 git clone https://github.com/arios37/statcast-bayesian-pitch-model.git
 cd statcast-bayesian-pitch-model
-
 python3 -m venv .venv
 source .venv/bin/activate
-
 pip install -e ".[dev]"
 
-pytest tests/ -v
-ruff check src/ tests/
-
-# Start with notebook 01 (data pull takes ~5 min)
-jupyter notebook notebooks/01_data_acquisition.ipynb
+make results     # refit every pitcher, redraw the figures, print the numbers above
+make test
 ```
 
-### Frontend (React Explorer)
+None of that needs a download. The season summary is in the repo: pitch count, mean run value and
+pitch mix for 864 pitchers and position players.
+
+To start from raw pitches, run `make data` (about 5 minutes) and then `make results-from-pitches`.
+The notebooks need that download too. They are numbered in reading order.
+
+To run the app on your own machine:
 
 ```bash
 cd frontend
 npm install
-npm run dev    # http://localhost:5173/statcast-bayesian-pitch-model/
+npm run dev
 ```
 
-### Make Targets
+## Layout
 
-```bash
-make test            # pytest tests/ -v
-make lint            # ruff check src/ tests/
-make export          # generate posteriors.json from model output
-make frontend-build  # vite build
-make deploy          # export + build (full pipeline)
-make clean           # remove data/, figures/, __pycache__
+```
+src/pooling.py             the full-season model
+src/export_posteriors.py   refits it and writes the app's data
+src/report.py              figures and headline numbers
+src/model.py               the PyMC regression
+src/data.py, features.py   Statcast download and features
+src/baseline.py            machine learning baselines
+notebooks/                 the original analysis, with saved output
+frontend/                  the React app and the season summary
+tests/                     run offline, including a check of this README's numbers
 ```
 
----
+Data is from Baseball Savant through [pybaseball](https://github.com/jldbc/pybaseball). Team, ERA and
+innings are from the MLB API.
 
-## Tech Stack
-
-| Tool | Purpose |
-|------|---------|
-| **PyMC 5.10+** | Probabilistic programming, NUTS sampler, posterior predictive |
-| **ArviZ** | MCMC diagnostics, InferenceData, trace/forest/rank plots |
-| **pybaseball** | Statcast API wrapper for Baseball Savant data |
-| **scikit-learn** | ML baselines (Linear, RF, Gradient Boosting), cross-validation |
-| **React + Vite** | Interactive frontend with searchable pitcher explorer |
-| **Recharts** | Charts: scatter, area, composed bar, bar |
-| **pandas / NumPy** | Data manipulation, feature engineering |
-| **matplotlib / seaborn** | Static visualizations, pitch heatmaps |
-| **pytest** | 42-test suite covering data, features, model, baselines |
-| **ruff** | Linting (pycodestyle, pyflakes, isort, bugbear, naming) |
-| **GitHub Actions** | CI (lint + test) and deploy (build + GitHub Pages) |
-
----
-
-## License
-
-[MIT](LICENSE)
+[MIT License](LICENSE)

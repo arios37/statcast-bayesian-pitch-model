@@ -176,7 +176,6 @@ def build_model_matrix(
     df = add_stuff_composite(df)
     df = add_location_zone(df)
     df = add_base_state(df)
-    df, pitcher_map = create_pitcher_index(df)
 
     # Continuous features to standardize
     continuous_cols = [
@@ -191,7 +190,7 @@ def build_model_matrix(
     # Drop rows with NaN in any model-critical column before scaling.
     # Feature engineering can introduce NaNs (e.g., pitch type groups
     # with n=1 produce NaN std in stuff composite z-scoring).
-    model_cols = continuous_cols + ["delta_run_exp", "platoon_adv", "pitcher_idx"]
+    model_cols = continuous_cols + ["delta_run_exp", "platoon_adv"]
     model_cols = [c for c in model_cols if c in df.columns]
     before = len(df)
     df = df.dropna(subset=model_cols).reset_index(drop=True)
@@ -199,6 +198,10 @@ def build_model_matrix(
     if dropped > 0:
         import logging as _log
         _log.getLogger(__name__).info("Dropped %d rows with NaN in model columns", dropped)
+
+    # Index pitchers after the drop. A pitcher who loses every row would leave a
+    # gap in the index, and the model would read past the end of its array.
+    df, pitcher_map = create_pitcher_index(df)
 
     scaler = None
     if scale:

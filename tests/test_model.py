@@ -7,11 +7,14 @@ on tiny synthetic data. We don't run full MCMC in CI
 model graph is built correctly.
 """
 
+import arviz as az
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import halfnorm, norm
 
-from src.model import build_model
+from src.features import create_pitcher_index
+from src.model import build_model, get_pitcher_effects
 
 
 @pytest.fixture
@@ -26,7 +29,6 @@ def model_ready_df():
     n_pitchers = 5
 
     df = pd.DataFrame({
-        "pitcher": np.random.choice(range(100, 100 + n_pitchers), n),
         "pitcher_idx": np.random.choice(range(n_pitchers), n),
         "release_speed": np.random.normal(0, 1, n),  # standardized
         "release_spin_rate": np.random.normal(0, 1, n),
@@ -40,6 +42,7 @@ def model_ready_df():
         "total_movement": np.random.normal(0, 1, n),
         "delta_run_exp": np.random.normal(0, 0.15, n),
     })
+    df["pitcher"] = df["pitcher_idx"] + 100
     return df
 
 
@@ -98,14 +101,63 @@ class TestBuildModel:
         assert "beta_stuff" not in rv_names
 
 
-class TestDiagnosticsFormat:
-    """Test that diagnostic functions handle edge cases gracefully."""
+def test_density_matches_the_model_written_out_by_hand(model_ready_df):
+    """
+    Compare the PyMC graph with the same model in scipy at a random point.
 
-    def test_get_pitcher_effects_with_map(self):
-        """Reverse map should work when pitcher_map is provided."""
-        # This tests the logic, not actual inference data
-        pitcher_map = {100: 0, 200: 1, 300: 2}
-        reverse = {v: k for k, v in pitcher_map.items()}
-        assert reverse[0] == 100
-        assert reverse[1] == 200
-        assert reverse[2] == 300
+    Any wrong sign, missing term, wrong index or wrong prior changes the number.
+    """
+    df = model_ready_df
+    rng = np.random.default_rng(3)
+    model, _ = build_model(df, sample=False)
+    columns = {
+        "beta_velo": "release_speed", "beta_hmov": "pfx_x", "beta_vmov": "pfx_z",
+        "beta_loc_x": "plate_x", "beta_loc_z": "plate_z", "beta_count": "count_leverage",
+        "beta_platoon": "platoon_adv", "beta_stuff": "stuff_composite",
+        "beta_spin": "release_spin_rate",
+    }
+    beta = {name: rng.normal(0, 0.05) for name in columns}
+    offset = rng.normal(size=5)
+    mu_alpha, sigma_alpha, sigma = 0.01, 0.03, 0.2
+    point = {
+        **beta, "mu_alpha": mu_alpha, "alpha_pitcher_offset": offset,
+        "sigma_alpha_log__": np.log(sigma_alpha), "sigma_log__": np.log(sigma),
+    }
+
+    mu = mu_alpha + sigma_alpha * offset[df["pitcher_idx"]]
+    mu = mu + sum(beta[name] * df[col].to_numpy() for name, col in columns.items())
+    expected = (
+        norm.logpdf(df["delta_run_exp"], mu, sigma).sum()
+        + norm.logpdf(list(beta.values()), 0, 0.1).sum()
+        + norm.logpdf(mu_alpha, 0, 0.1)
+        + norm.logpdf(offset).sum()
+        + halfnorm.logpdf(sigma_alpha, scale=0.05)
+        + halfnorm.logpdf(sigma, scale=0.1)
+    )
+    assert model.compile_logp(jacobian=False)(point) == pytest.approx(expected, rel=1e-8)
+
+
+class TestPitcherLabels:
+    """Effects have to land on the right pitcher."""
+
+    def test_coords_are_pitcher_ids(self, model_ready_df):
+        df, _ = create_pitcher_index(model_ready_df)
+        model, _ = build_model(df, sample=False)
+        assert list(model.coords["pitcher"]) == sorted(df["pitcher"].unique())
+
+    def test_effects_are_labeled_by_id_after_sorting(self):
+        # Pitcher 300 is best and 100 is worst, so sorting reverses the order.
+        draws = np.random.default_rng(0).normal([0.02, 0.0, -0.02], 0.001, (2, 200, 3))
+        idata = az.from_dict(
+            posterior={"alpha_pitcher": draws},
+            coords={"pitcher": [100, 200, 300]},
+            dims={"alpha_pitcher": ["pitcher"]},
+        )
+        effects = get_pitcher_effects(idata)
+        assert list(effects.index) == [300, 200, 100]
+        assert effects.loc[300, "mean"] == pytest.approx(-0.02, abs=0.001)
+
+    def test_gap_in_index_is_refused(self, model_ready_df):
+        df = model_ready_df[model_ready_df["pitcher_idx"] != 2]
+        with pytest.raises(ValueError, match="gaps"):
+            build_model(df, sample=False)

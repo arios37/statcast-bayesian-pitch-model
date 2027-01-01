@@ -3,15 +3,21 @@ import {
   ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, ReferenceLine,
   AreaChart, Area, ComposedChart, Bar,
-  BarChart, Line,
 } from "recharts";
 
-// ─── PITCH NAME LOOKUP ─────────────────────────────────────────────────────
-const PITCH_NAMES = {
-  FF: "4-Seam Fastball", SI: "Sinker", FC: "Cutter", SL: "Slider",
-  CU: "Curveball", CH: "Changeup", ST: "Sweeper", FS: "Splitter",
-  KC: "Knuckle Curve", SV: "Screwball",
+// Run values are tiny per pitch, so everything on screen is per 100 pitches.
+const per100 = (v) => v * 100;
+// "sanchez" should find "Sánchez".
+const plain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// Chart labels: "T. Rogers", "C. Edwards Jr."
+const shortName = (name) => {
+  const [first, ...rest] = name.split(" ");
+  return rest.length ? `${first[0]}. ${rest.join(" ")}` : name;
 };
+
+const chance = (p) => (p > 0.99 ? ">99%" : p < 0.01 ? "<1%" : `${Math.round(p * 100)}%`);
+const signed = (v, digits = 2) => `${v > 0 ? "+" : ""}${v.toFixed(digits)}`;
 
 // ─── GAUSSIAN PDF ──────────────────────────────────────────────────────────
 function gaussianPDF(x, mu, sigma) {
@@ -27,35 +33,11 @@ function generatePosterior(mu, sigma, nPoints = 200) {
   const pts = [];
   for (let x = lo; x <= hi; x += step) {
     pts.push({
-      x: parseFloat((x * 1000).toFixed(2)),
-      density: gaussianPDF(x, mu, sigma),
+      x: parseFloat(per100(x).toFixed(3)),
+      density: gaussianPDF(x, mu, sigma) / 100,
     });
   }
   return pts;
-}
-
-// ─── COUNT LEVERAGE DATA ───────────────────────────────────────────────────
-function generateCountData(pitches) {
-  const counts = [
-    "0-0", "0-1", "0-2", "1-0", "1-1", "1-2",
-    "2-0", "2-1", "2-2", "3-0", "3-1", "3-2",
-  ];
-  const leverageMultiplier = {
-    "0-0": 1.0, "0-1": 0.7, "0-2": 0.4, "1-0": 1.2, "1-1": 0.9, "1-2": 0.5,
-    "2-0": 1.5, "2-1": 1.1, "2-2": 0.7, "3-0": 1.8, "3-1": 1.4, "3-2": 1.0,
-  };
-  return counts.map((c) => {
-    const bestPitch = Object.entries(pitches).reduce(
-      (best, [type, p]) => (p.rawDRE < best.rawDRE ? { type, ...p } : best),
-      { type: "", rawDRE: 1 }
-    );
-    const base = bestPitch.rawDRE * leverageMultiplier[c];
-    return {
-      count: c,
-      expectedDRE: parseFloat((base * 1000).toFixed(2)),
-      pitcherAdvantage: leverageMultiplier[c] < 1,
-    };
-  });
 }
 
 // ─── CUSTOM TOOLTIP COMPONENTS ─────────────────────────────────────────────
@@ -75,7 +57,7 @@ const MovementTooltip = ({ active, payload }) => {
   return (
     <div style={tooltipStyle}>
       <div style={{ fontWeight: 700, color: "#fff", marginBottom: 4 }}>
-        {PITCH_NAMES[d.type] || d.type}
+        {d.name}
       </div>
       <div>
         Horz: <span style={{ color: "#60a5fa" }}>{d.pfx_x}"</span> &nbsp;
@@ -83,12 +65,12 @@ const MovementTooltip = ({ active, payload }) => {
       </div>
       <div>
         Velo: <span style={{ color: "#f59e0b" }}>{d.velo} mph</span> &nbsp;
-        Spin: <span style={{ color: "#f59e0b" }}>{d.spin} rpm</span>
+        Spin: <span style={{ color: "#f59e0b" }}>{d.spin != null ? `${d.spin} rpm` : "not tracked"}</span>
       </div>
       <div>
         Usage: <span style={{ color: "#a78bfa" }}>{(d.usage * 100).toFixed(0)}%</span>
-        &nbsp; DRE: <span style={{ color: d.rawDRE < 0 ? "#34d399" : "#f87171" }}>
-          {(d.rawDRE * 1000).toFixed(1)}
+        &nbsp; Runs/100: <span style={{ color: d.rawDRE < 0 ? "#34d399" : "#f87171" }}>
+          {signed(per100(d.rawDRE), 1)}
         </span>
       </div>
     </div>
@@ -100,10 +82,10 @@ const PosteriorTooltip = ({ active, payload }) => {
   return (
     <div style={tooltipStyle}>
       <div>
-        α × 10³: <span style={{ color: "#60a5fa" }}>{payload[0].payload.x.toFixed(1)}</span>
+        Runs/100: <span style={{ color: "#60a5fa" }}>{signed(payload[0].payload.x)}</span>
       </div>
       <div>
-        density: <span style={{ color: "#a78bfa" }}>{payload[0].value.toFixed(1)}</span>
+        density: <span style={{ color: "#a78bfa" }}>{payload[0].value.toFixed(2)}</span>
       </div>
     </div>
   );
@@ -118,10 +100,10 @@ function LoadingScreen() {
       fontFamily: "'JetBrains Mono', monospace", color: "#c8ccd4",
     }}>
       <div style={{ fontSize: 10, letterSpacing: 4, color: "#60a5fa", marginBottom: 12 }}>
-        STATCAST x PYMC
+        STATCAST 2025
       </div>
       <div style={{ fontSize: 18, fontWeight: 700, color: "#fff" }}>Loading posterior data...</div>
-      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.35)", marginTop: 8 }}>
+      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.6)", marginTop: 8 }}>
         Fetching hierarchical model results
       </div>
     </div>
@@ -141,7 +123,7 @@ function ErrorScreen({ error }) {
       <div style={{ fontSize: 12, color: "rgba(255,255,255,0.5)", maxWidth: 500, textAlign: "center" }}>
         {error}
       </div>
-      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.3)", marginTop: 16 }}>
+      <div style={{ fontSize: 11, color: "rgba(255,255,255,0.6)", marginTop: 16 }}>
         Run: python -m src.export_posteriors to generate the data file.
       </div>
     </div>
@@ -157,6 +139,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("movement");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
   const searchRef = useRef(null);
 
   // Load JSON data
@@ -186,7 +169,7 @@ export default function App() {
   const movementData = useMemo(() => {
     if (!pitcher) return [];
     return Object.entries(pitcher.pitches).map(([type, p]) => ({
-      type, ...p, name: PITCH_NAMES[type] || type,
+      type, ...p,
     }));
   }, [pitcher]);
 
@@ -199,32 +182,38 @@ export default function App() {
     if (!data || !pitcher) return [];
     const team = pitcher.team;
     return Object.entries(data.pitchers)
-      .filter(([, p]) => p.team === team)
+      .filter(([name, p]) => p.team === team && (!p.positionPlayer || name === selectedPitcher))
       .map(([name, p]) => ({
-        name: name.split(" ").pop(),
+        name: shortName(name),
         fullName: name,
-        raw: parseFloat((p.rawMeanDRE * 1000).toFixed(2)),
-        posterior: parseFloat((p.posteriorMean * 1000).toFixed(2)),
-        ci90lo: parseFloat((p.ci90[0] * 1000).toFixed(2)),
-        ci90hi: parseFloat((p.ci90[1] * 1000).toFixed(2)),
+        raw: parseFloat(per100(p.rawMeanDRE).toFixed(3)),
+        posterior: parseFloat(per100(p.posteriorMean).toFixed(3)),
+        ci90lo: parseFloat(per100(p.ci90[0]).toFixed(3)),
+        ci90hi: parseFloat(per100(p.ci90[1]).toFixed(3)),
         nPitches: p.nPitches,
         selected: name === selectedPitcher,
-        inModel: p.inModel,
       }))
       .sort((a, b) => a.posterior - b.posterior);
   }, [data, pitcher, selectedPitcher]);
 
-  const countData = useMemo(() => {
-    if (!pitcher) return [];
-    return generateCountData(pitcher.pitches);
-  }, [pitcher]);
+  const leaders = useMemo(() => {
+    if (!data) return [];
+    return Object.values(data.pitchers)
+      .filter((p) => !p.positionPlayer)
+      .sort((a, b) => a.posteriorMean - b.posteriorMean);
+  }, [data]);
+
+  // Keep the arrow-key choice in view.
+  useEffect(() => {
+    document.getElementById(`result-${highlight}`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight]);
 
   const filteredPitchers = useMemo(() => {
     if (!data) return [];
-    const q = searchQuery.toLowerCase().trim();
+    const q = plain(searchQuery.trim());
     if (!q) return [];
     return pitcherNames
-      .filter((name) => name.toLowerCase().includes(q))
+      .filter((name) => plain(name).includes(q))
       .slice(0, 25);
   }, [data, pitcherNames, searchQuery]);
 
@@ -232,14 +221,15 @@ export default function App() {
   if (error) return <ErrorScreen error={error} />;
   if (!pitcher) return <ErrorScreen error="No pitcher data available" />;
 
-  const ci90 = pitcher.ci90.map((v) => (v * 1000).toFixed(1));
-  const leagueMean = data.leagueMeanDRE;
+  const ci90 = pitcher.ci90.map((v) => signed(per100(v)));
+  const leagueMean = per100(data.league.mean);
+  const estimate = per100(pitcher.posteriorMean);
 
   const tabs = [
     { key: "movement", label: "ARSENAL" },
     { key: "posterior", label: "POSTERIOR" },
     { key: "shrinkage", label: "SHRINKAGE" },
-    { key: "counts", label: "COUNT LEVERAGE" },
+    { key: "leaders", label: "LEADERBOARD" },
   ];
 
   return (
@@ -263,7 +253,7 @@ export default function App() {
               fontSize: 10, letterSpacing: 4, color: "#60a5fa",
               marginBottom: 4, fontWeight: 600,
             }}>
-              STATCAST x PYMC
+              STATCAST 2025
             </div>
             <h1 style={{
               margin: 0, fontSize: 26, fontWeight: 800,
@@ -272,16 +262,16 @@ export default function App() {
               Bayesian Pitch Model Explorer
             </h1>
             <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)", marginTop: 6 }}>
-              Hierarchical model | {data._meta.year} season |{" "}
+              Hierarchical model | {data._meta.season} |{" "}
               {data._meta.totalPitches.toLocaleString()} pitches |{" "}
-              Pitcher-level partial pooling on δ run expectancy
+              Partial pooling on run value per pitch
             </div>
           </div>
           <div style={{
             background: "rgba(0,0,0,0.3)", borderRadius: 8, padding: "10px 14px",
             border: "1px solid rgba(255,255,255,0.08)", minWidth: 240, position: "relative",
           }}>
-            <div style={{ fontSize: 9, letterSpacing: 2, color: "#60a5fa", marginBottom: 6 }}>
+            <div style={{ fontSize: 10, letterSpacing: 2, color: "#60a5fa", marginBottom: 6 }}>
               SEARCH PITCHER
             </div>
             <input
@@ -289,14 +279,20 @@ export default function App() {
               type="text"
               value={searchOpen ? searchQuery : selectedPitcher || ""}
               placeholder="Type a name..."
+              aria-label="Search for a pitcher"
               onFocus={() => { setSearchOpen(true); setSearchQuery(""); }}
               onBlur={() => setTimeout(() => setSearchOpen(false), 200)}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { setSearchQuery(e.target.value); setHighlight(0); }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && filteredPitchers.length > 0) {
-                  setSelectedPitcher(filteredPitchers[0]);
+                  setSelectedPitcher(filteredPitchers[highlight]);
                   setSearchQuery("");
                   searchRef.current?.blur();
+                }
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  const step = e.key === "ArrowDown" ? 1 : -1;
+                  setHighlight((h) => Math.min(Math.max(h + step, 0), filteredPitchers.length - 1));
                 }
                 if (e.key === "Escape") {
                   setSearchQuery("");
@@ -320,15 +316,16 @@ export default function App() {
               }}>
                 {filteredPitchers.length === 0 ? (
                   <div style={{
-                    padding: "10px 12px", fontSize: 11, color: "rgba(255,255,255,0.3)",
+                    padding: "10px 12px", fontSize: 11, color: "rgba(255,255,255,0.6)",
                     textAlign: "center",
                   }}>
                     No pitchers found
                   </div>
                 ) : (
-                  filteredPitchers.map((name) => (
+                  filteredPitchers.map((name, i) => (
                     <div
                       key={name}
+                      id={`result-${i}`}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         setSelectedPitcher(name);
@@ -337,22 +334,18 @@ export default function App() {
                       }}
                       style={{
                         padding: "7px 12px", fontSize: 12, cursor: "pointer",
-                        color: name === selectedPitcher ? "#60a5fa" : "#c8ccd4",
-                        background: name === selectedPitcher ? "rgba(96,165,250,0.08)" : "transparent",
-                        borderLeft: name === selectedPitcher ? "2px solid #60a5fa" : "2px solid transparent",
+                        color: i === highlight ? "#60a5fa" : "#c8ccd4",
+                        background: i === highlight ? "rgba(96,165,250,0.08)" : "transparent",
+                        borderLeft: i === highlight ? "2px solid #60a5fa" : "2px solid transparent",
                         transition: "background 0.1s",
                       }}
-                      onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.06)"; }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.background = name === selectedPitcher
-                          ? "rgba(96,165,250,0.08)" : "transparent";
-                      }}
+                      onMouseEnter={() => setHighlight(i)}
                     >
                       <span>{name}</span>
                       <span style={{
-                        float: "right", fontSize: 10, color: "rgba(255,255,255,0.25)",
+                        float: "right", fontSize: 10, color: "rgba(255,255,255,0.6)",
                       }}>
-                        <span style={{ color: "rgba(255,255,255,0.35)", marginRight: 8 }}>
+                        <span style={{ color: "rgba(255,255,255,0.6)", marginRight: 8 }}>
                           {data.pitchers[name].team}
                         </span>
                         {data.pitchers[name].nPitches.toLocaleString()}
@@ -373,22 +366,21 @@ export default function App() {
             { label: "IP", value: pitcher.inningsPitched != null ? pitcher.inningsPitched.toFixed(1) : "—" },
             { label: "PITCHES", value: pitcher.nPitches.toLocaleString() },
             {
-              label: "α × 10³",
-              value: (pitcher.posteriorMean * 1000).toFixed(1),
+              label: "RUNS PER 100 PITCHES",
+              value: signed(estimate),
               color: pitcher.posteriorMean < 0 ? "#34d399" : "#f87171",
             },
-            { label: "90% CI", value: `[${ci90[0]}, ${ci90[1]}]` },
+            { label: "90% INTERVAL", value: `[${ci90[0]}, ${ci90[1]}]` },
             {
-              label: "SOURCE",
-              value: pitcher.inModel ? "MCMC" : "CONJUGATE",
-              color: pitcher.inModel ? "#60a5fa" : "#f59e0b",
+              label: "CHANCE BETTER THAN AVERAGE",
+              value: chance(pitcher.probBetter),
             },
           ].map((s) => (
             <div key={s.label} style={{
               background: "rgba(0,0,0,0.25)", borderRadius: 6, padding: "6px 12px",
               border: "1px solid rgba(255,255,255,0.06)",
             }}>
-              <div style={{ fontSize: 8, letterSpacing: 2, color: "rgba(255,255,255,0.4)" }}>
+              <div style={{ fontSize: 10, letterSpacing: 2, color: "rgba(255,255,255,0.6)" }}>
                 {s.label}
               </div>
               <div style={{
@@ -403,18 +395,20 @@ export default function App() {
       </div>
 
       {/* Tab bar */}
-      <div style={{
+      <div role="tablist" style={{
         display: "flex", gap: 0, background: "#0d0f14",
         borderBottom: "1px solid rgba(255,255,255,0.06)",
       }}>
         {tabs.map((t) => (
           <button
             key={t.key}
+            role="tab"
+            aria-selected={activeTab === t.key}
             onClick={() => setActiveTab(t.key)}
             style={{
               padding: "12px 20px", fontSize: 10, letterSpacing: 2.5, fontWeight: 700,
               background: activeTab === t.key ? "rgba(96, 165, 250, 0.08)" : "transparent",
-              color: activeTab === t.key ? "#60a5fa" : "rgba(255,255,255,0.35)",
+              color: activeTab === t.key ? "#60a5fa" : "rgba(255,255,255,0.6)",
               border: "none",
               borderBottom: activeTab === t.key
                 ? "2px solid #60a5fa"
@@ -437,9 +431,9 @@ export default function App() {
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#fff" }}>
                 Pitch Movement Profile
               </h2>
-              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
-                Horizontal vs. vertical induced movement (inches). Pitcher POV.
-                Negative pfx_x = arm-side run.
+              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.6)" }}>
+                Average movement in inches, catcher's view. Negative horizontal is toward
+                third base: arm side for a righty, glove side for a lefty.
               </p>
             </div>
             <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
@@ -449,13 +443,13 @@ export default function App() {
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
                     <XAxis
                       dataKey="pfx_x" type="number" name="Horz Movement"
-                      domain={[-18, 12]} tick={{ fill: "#666", fontSize: 10 }}
-                      label={{ value: "Horizontal Movement (in)", position: "bottom", offset: 5, fill: "#555", fontSize: 10 }}
+                      domain={[-25, 25]} tick={{ fill: "#999", fontSize: 10 }}
+                      label={{ value: "Horizontal Movement (in)", position: "bottom", offset: 5, fill: "#999", fontSize: 10 }}
                     />
                     <YAxis
                       dataKey="pfx_z" type="number" name="Vert Movement"
-                      domain={[-14, 22]} tick={{ fill: "#666", fontSize: 10 }}
-                      label={{ value: "Induced Vert. Break (in)", angle: -90, position: "insideLeft", offset: 5, fill: "#555", fontSize: 10 }}
+                      domain={[-25, 25]} tick={{ fill: "#999", fontSize: 10 }}
+                      label={{ value: "Induced Vert. Break (in)", angle: -90, position: "insideLeft", offset: 5, fill: "#999", fontSize: 10 }}
                     />
                     <ReferenceLine x={0} stroke="rgba(255,255,255,0.1)" />
                     <ReferenceLine y={0} stroke="rgba(255,255,255,0.1)" />
@@ -470,7 +464,7 @@ export default function App() {
               </div>
               <div style={{ flex: "0 0 220px" }}>
                 <div style={{
-                  fontSize: 9, letterSpacing: 2, color: "#60a5fa",
+                  fontSize: 10, letterSpacing: 2, color: "#60a5fa",
                   marginBottom: 10, fontWeight: 600,
                 }}>
                   ARSENAL BREAKDOWN
@@ -486,15 +480,15 @@ export default function App() {
                     }} />
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: 11, fontWeight: 600, color: "#fff" }}>{d.type}</div>
-                      <div style={{ fontSize: 9, color: "rgba(255,255,255,0.35)" }}>{d.name}</div>
+                      <div style={{ fontSize: 10, color: "rgba(255,255,255,0.6)" }}>{d.name}</div>
                     </div>
                     <div style={{ textAlign: "right" }}>
                       <div style={{ fontSize: 11, color: "#fff" }}>{d.velo} mph</div>
                       <div style={{
-                        fontSize: 9,
+                        fontSize: 10,
                         color: d.rawDRE < 0 ? "#34d399" : "#f87171",
                       }}>
-                        {(d.rawDRE * 1000).toFixed(1)} DRE
+                        {signed(per100(d.rawDRE), 1)} runs/100
                       </div>
                     </div>
                   </div>
@@ -509,13 +503,11 @@ export default function App() {
           <div>
             <div style={{ marginBottom: 16 }}>
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#fff" }}>
-                Posterior Distribution: α_{selectedPitcher.split(" ").pop()}
+                Posterior: {selectedPitcher}
               </h2>
-              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
-                {pitcher.inModel
-                  ? "MCMC posterior from hierarchical model. Pitcher-level random intercept from Normal(μ_α, σ_α)."
-                  : "Conjugate normal-normal update using the model's estimated hyperprior. Analytically equivalent to MCMC for this model structure."}
-                {" "}Units: δ run expectancy × 10³. Negative = prevents runs.
+              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.6)" }}>
+                Runs per 100 pitches after partial pooling, drawn as a normal curve. Lower is
+                better for the pitcher.
               </p>
             </div>
             <ResponsiveContainer width="100%" height={380}>
@@ -528,32 +520,33 @@ export default function App() {
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
                 <XAxis
-                  dataKey="x" type="number" tick={{ fill: "#666", fontSize: 10 }}
+                  dataKey="x" type="number" tick={{ fill: "#999", fontSize: 10 }}
                   label={{
-                    value: "α × 10³ (δ run expectancy per pitch)",
-                    position: "bottom", offset: 10, fill: "#555", fontSize: 10,
+                    value: "Runs per 100 pitches",
+                    position: "bottom", offset: 10, fill: "#999", fontSize: 10,
                   }}
                 />
                 <YAxis
-                  tick={{ fill: "#666", fontSize: 10 }}
-                  domain={[0, (dataMax) => Math.ceil(dataMax * 1.15)]}
-                  label={{ value: "density", angle: -90, position: "insideLeft", fill: "#555", fontSize: 10 }}
+                  tick={{ fill: "#999", fontSize: 10 }}
+                  domain={[0, (dataMax) => dataMax * 1.15]} tickFormatter={(v) => v.toFixed(1)}
+                  label={{ value: "density", angle: -90, position: "insideLeft", fill: "#999", fontSize: 10 }}
                 />
                 <Tooltip content={<PosteriorTooltip />} />
                 <ReferenceLine
-                  x={leagueMean * 1000}
+                  x={leagueMean}
                   stroke="#ef4444" strokeDasharray="6 3" strokeWidth={1.5}
-                  label={{ value: "μ_α (league)", position: "insideTopLeft", fill: "#ef4444", fontSize: 9, dy: -6 }}
+                  label={{ value: "league mean", position: "insideTopLeft", fill: "#ef4444", fontSize: 10, dy: -6 }}
                 />
                 <ReferenceLine
-                  x={pitcher.posteriorMean * 1000}
+                  x={estimate}
                   stroke="#60a5fa" strokeDasharray="3 3" strokeWidth={1.5}
-                  label={{ value: "α̂", position: "insideTopRight", fill: "#60a5fa", fontSize: 10, fontWeight: 700, dy: -6 }}
+                  label={{ value: "estimate", position: "insideTopRight", fill: "#60a5fa", fontSize: 10, fontWeight: 700, dy: -6 }}
                 />
                 <ReferenceLine
-                  x={pitcher.rawMeanDRE * 1000}
+                  x={per100(pitcher.rawMeanDRE)}
+                  ifOverflow={Math.abs(pitcher.rawMeanDRE) < 0.06 ? "extendDomain" : "discard"}
                   stroke="#f59e0b" strokeDasharray="3 3" strokeWidth={1}
-                  label={{ value: "raw mean", position: "insideTopRight", fill: "#f59e0b", fontSize: 9 }}
+                  label={{ value: "raw mean", position: "insideTopRight", fill: "#f59e0b", fontSize: 10 }}
                 />
                 <Area
                   type="monotone" dataKey="density" stroke="#60a5fa"
@@ -566,9 +559,9 @@ export default function App() {
               marginTop: 12, flexWrap: "wrap",
             }}>
               {[
-                { color: "#60a5fa", dash: "3 3", label: "Posterior mean (α̂)" },
+                { color: "#60a5fa", dash: "3 3", label: "Posterior mean" },
                 { color: "#f59e0b", dash: "3 3", label: "Raw sample mean" },
-                { color: "#ef4444", dash: "6 3", label: "League hyperprior (μ_α)" },
+                { color: "#ef4444", dash: "6 3", label: "League mean" },
               ].map((l) => (
                 <div key={l.label} style={{
                   display: "flex", alignItems: "center", gap: 6, fontSize: 10,
@@ -589,21 +582,12 @@ export default function App() {
               color: "rgba(255,255,255,0.55)", lineHeight: 1.6,
             }}>
               <strong style={{ color: "#60a5fa" }}>Interpretation:</strong>{" "}
-              The posterior mean α̂ = {(pitcher.posteriorMean * 1000).toFixed(1)} × 10⁻³
-              indicates {selectedPitcher}{" "}
-              {pitcher.posteriorMean < 0 ? "prevents" : "allows"} approximately{" "}
-              {Math.abs(pitcher.posteriorMean * 1000).toFixed(1)} milliRuns per pitch
-              relative to the league-average intercept, after partial pooling.
-              The 90% credible interval [{ci90[0]}, {ci90[1]}] quantifies uncertainty.
-              {!pitcher.inModel && (
-                <span style={{ color: "#f59e0b" }}>
-                  {" "}This pitcher was not in the MCMC subsample. The posterior was computed
-                  via conjugate normal-normal update using the model's estimated hyperprior
-                  (μ_α = {(data.hyperprior.mu_alpha_mean * 1000).toFixed(1)},
-                  σ_α = {(data.hyperprior.sigma_alpha_mean * 1000).toFixed(1)}) and{" "}
-                  {pitcher.nPitches.toLocaleString()} observed pitches.
-                </span>
-              )}
+              {selectedPitcher}'s raw mean is {signed(per100(pitcher.rawMeanDRE))} runs per 100
+              pitches over {pitcher.nPitches.toLocaleString()} pitches. Pooling moves it to{" "}
+              {signed(estimate)}, with a 90% interval of {ci90[0]} to {ci90[1]}. The league mean is{" "}
+              {signed(leagueMean)}. {pitcher.positionPlayer
+                ? "This looks like a position player, so the league numbers leave this record out."
+                : `The model puts the chance of being better than average at ${chance(pitcher.probBetter)}.`}
             </div>
           </div>
         )}
@@ -615,28 +599,27 @@ export default function App() {
               <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#fff" }}>
                 Bayesian Shrinkage: {pitcher.team} Pitching Staff
               </h2>
-              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
-                Partial pooling pulls extreme raw means toward the league hyperprior μ_α.
-                Pitchers with fewer pitches experience more shrinkage. Showing all {pitcher.team} pitchers.
-                Diamond = raw mean. Bar = posterior mean.
+              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.6)" }}>
+                The fewer pitches, the harder the pull toward the league mean. Showing{" "}
+                {pitcher.team} pitchers, position players left out. Diamond is the raw mean. Bar is the pooled estimate.
               </p>
             </div>
             <ResponsiveContainer width="100%" height={Math.max(340, shrinkageData.length * 32)}>
               <ComposedChart
                 data={shrinkageData} layout="vertical"
-                margin={{ top: 10, right: 30, bottom: 20, left: 90 }}
+                margin={{ top: 10, right: 30, bottom: 20, left: 110 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
                 <XAxis
-                  type="number" tick={{ fill: "#666", fontSize: 10 }}
+                  type="number" tick={{ fill: "#999", fontSize: 10 }}
                   label={{
-                    value: "δ run expectancy × 10³ per pitch",
-                    position: "bottom", offset: 5, fill: "#555", fontSize: 10,
+                    value: "Runs per 100 pitches",
+                    position: "bottom", offset: 5, fill: "#999", fontSize: 10,
                   }}
                 />
                 <YAxis
                   dataKey="name" type="category"
-                  tick={{ fill: "#999", fontSize: 11, fontWeight: 600 }} width={80}
+                  tick={{ fill: "#bbb", fontSize: 11, fontWeight: 600 }} width={120}
                 />
                 <Tooltip
                   content={({ active, payload }) => {
@@ -647,24 +630,20 @@ export default function App() {
                         <div style={{ fontWeight: 700, color: "#fff", marginBottom: 4 }}>
                           {d.fullName}
                         </div>
-                        <div>Raw mean: <span style={{ color: "#f59e0b" }}>{d.raw.toFixed(1)}</span></div>
-                        <div>Posterior: <span style={{ color: "#60a5fa" }}>{d.posterior.toFixed(1)}</span></div>
+                        <div>Raw mean: <span style={{ color: "#f59e0b" }}>{signed(d.raw)}</span></div>
+                        <div>Posterior: <span style={{ color: "#60a5fa" }}>{signed(d.posterior)}</span></div>
                         <div>
                           90% CI: <span style={{ color: "#a78bfa" }}>
-                            [{d.ci90lo.toFixed(1)}, {d.ci90hi.toFixed(1)}]
+                            [{signed(d.ci90lo)}, {signed(d.ci90hi)}]
                           </span>
                         </div>
                         <div>n = {d.nPitches.toLocaleString()} pitches</div>
-                        <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", marginTop: 4 }}>
-                          Shrinkage: {Math.abs(d.raw - d.posterior).toFixed(1)} toward μ_α
-                          {!d.inModel && " (conjugate update)"}
-                        </div>
                       </div>
                     );
                   }}
                 />
                 <ReferenceLine
-                  x={leagueMean * 1000}
+                  x={leagueMean}
                   stroke="#ef4444" strokeDasharray="6 3" strokeWidth={1.5}
                 />
                 <Bar dataKey="posterior" barSize={14} radius={[0, 3, 3, 0]}>
@@ -683,9 +662,9 @@ export default function App() {
               marginTop: 8, flexWrap: "wrap",
             }}>
               {[
-                { shape: "\u25a0", color: "#60a5fa", label: "Posterior mean (partial pooling)" },
-                { shape: "\u25c6", color: "#f59e0b", label: "Raw sample mean (no pooling)" },
-                { shape: "\u2502", color: "#ef4444", label: "League hyperprior μ_α" },
+                { shape: "\u25a0", color: "#60a5fa", label: "Pooled estimate" },
+                { shape: "\u25c6", color: "#f59e0b", label: "Raw mean" },
+                { shape: "\u2502", color: "#ef4444", label: "League mean" },
               ].map((l) => (
                 <div key={l.label} style={{
                   display: "flex", alignItems: "center", gap: 6, fontSize: 10,
@@ -698,70 +677,62 @@ export default function App() {
           </div>
         )}
 
-        {/* ── COUNT LEVERAGE TAB ───────────────────────────── */}
-        {activeTab === "counts" && (
+        {/* ── LEADERBOARD TAB ──────────────────────────────── */}
+        {activeTab === "leaders" && (
           <div>
-            <div style={{ marginBottom: 16 }}>
-              <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#fff" }}>
-                Expected Delta Run Value by Count
-              </h2>
-              <p style={{ margin: "4px 0 0", fontSize: 11, color: "rgba(255,255,255,0.4)" }}>
-                Model prediction for {selectedPitcher}'s best pitch in each count state.
-                Pitcher-ahead counts compress run value; hitter-ahead counts amplify it.
-              </p>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "#fff" }}>
+              Best and Worst After Pooling
+            </h2>
+            <p style={{ margin: "4px 0 16px", fontSize: 11, color: "rgba(255,255,255,0.6)" }}>
+              Runs per 100 pitches, lower is better. Not adjusted for ballpark, which hurts
+              Colorado. Click a name to open it.
+            </p>
+            <div style={{ display: "flex", gap: 32, flexWrap: "wrap" }}>
+              {[
+                { title: "BEST 15", rows: leaders.slice(0, 15) },
+                { title: "WORST 15", rows: leaders.slice(-15).reverse() },
+              ].map((half) => (
+                <div key={half.title} style={{ flex: "1 1 420px", overflowX: "auto" }}>
+                  <div style={{ fontSize: 10, letterSpacing: 2, color: "#60a5fa", fontWeight: 600 }}>
+                    {half.title}
+                  </div>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11 }}>
+                    <thead>
+                      <tr style={{ color: "rgba(255,255,255,0.6)", textAlign: "right" }}>
+                        <th style={{ textAlign: "left", padding: "6px 0" }}>Pitcher</th>
+                        <th>Pitches</th><th>Raw</th><th>Pooled</th><th>90% interval</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {half.rows.map((p) => (
+                        <tr key={p.pitcherId} style={{
+                          textAlign: "right", borderTop: "1px solid rgba(255,255,255,0.05)",
+                        }}>
+                          <td style={{ textAlign: "left", padding: "3px 0" }}>
+                            <button
+                              onClick={() => { setSelectedPitcher(p.name); setActiveTab("posterior"); }}
+                              style={{
+                                background: "none", border: "none", padding: 0, cursor: "pointer",
+                                color: "#60a5fa", font: "inherit",
+                              }}
+                            >
+                              {p.name}
+                            </button>{" "}
+                            <span style={{ color: "rgba(255,255,255,0.6)" }}>{p.team}</span>
+                          </td>
+                          <td>{p.nPitches.toLocaleString()}</td>
+                          <td>{signed(per100(p.rawMeanDRE))}</td>
+                          <td style={{ color: "#fff", fontWeight: 700 }}>
+                            {signed(per100(p.posteriorMean))}
+                          </td>
+                          <td>{p.ci90.map((v) => signed(per100(v))).join(" to ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
             </div>
-            <ResponsiveContainer width="100%" height={340}>
-              <BarChart data={countData} margin={{ top: 10, right: 30, bottom: 30, left: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                <XAxis
-                  dataKey="count" tick={{ fill: "#999", fontSize: 10 }}
-                  label={{
-                    value: "Ball-Strike Count", position: "bottom",
-                    offset: 10, fill: "#555", fontSize: 10,
-                  }}
-                />
-                <YAxis
-                  tick={{ fill: "#666", fontSize: 10 }}
-                  label={{
-                    value: "E[δRE] × 10³", angle: -90,
-                    position: "insideLeft", fill: "#555", fontSize: 10,
-                  }}
-                />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload?.[0]) return null;
-                    const d = payload[0].payload;
-                    return (
-                      <div style={tooltipStyle}>
-                        <div style={{ fontWeight: 700, color: "#fff" }}>Count: {d.count}</div>
-                        <div>
-                          E[δRE] × 10³:{" "}
-                          <span style={{ color: d.expectedDRE < 0 ? "#34d399" : "#f87171" }}>
-                            {d.expectedDRE.toFixed(1)}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 10, color: "rgba(255,255,255,0.35)", marginTop: 2 }}>
-                          {d.pitcherAdvantage
-                            ? "Pitcher-ahead count: compressed leverage"
-                            : "Hitter-ahead count: amplified leverage"}
-                        </div>
-                      </div>
-                    );
-                  }}
-                />
-                <ReferenceLine y={0} stroke="rgba(255,255,255,0.15)" />
-                <Bar dataKey="expectedDRE" radius={[3, 3, 0, 0]}>
-                  {countData.map((d, i) => (
-                    <Cell
-                      key={i}
-                      fill={d.expectedDRE < 0
-                        ? "rgba(52, 211, 153, 0.7)"
-                        : "rgba(248, 113, 113, 0.7)"}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
           </div>
         )}
       </div>
@@ -770,24 +741,20 @@ export default function App() {
       <div style={{
         padding: "16px 28px",
         borderTop: "1px solid rgba(255,255,255,0.04)",
-        fontSize: 9, color: "rgba(255,255,255,0.2)",
+        fontSize: 10, color: "rgba(255,255,255,0.6)",
         textAlign: "center", lineHeight: 1.6,
       }}>
         <div>
-          Model: y ~ Normal(α[pitcher] + Xβ, σ) | α[pitcher] ~ Normal(μ_α, σ_α)
+          Model: raw mean ~ Normal(pitcher, σ²/n) | pitcher ~ Normal(league mean, spread²)
         </div>
         <div>
-          Data: {data._meta.year} Statcast via pybaseball |{" "}
-          {data._meta.totalPitches.toLocaleString()} pitches |{" "}
-          {data._meta.totalPitchers} pitchers |{" "}
-          {data._meta.modelType === "hierarchical_normal"
-            ? "Hierarchical Normal"
-            : data._meta.modelType}{" "}
-          | PyMC {">"}= 5.10
+          Data: {data._meta.season}, Statcast via pybaseball |{" "}
+          {data._meta.totalPitches.toLocaleString()} pitches | pitchers with at least{" "}
+          {data._meta.minPitches} pitches
         </div>
         <div>
-          MCMC: {data._meta.samplerInfo.draws} draws x {data._meta.samplerInfo.chains} chains |{" "}
-          {data.diagnostics.divergences} divergences
+          League mean and spread fit on {data.league.nPitchersFit} pitchers, position players
+          left out. Run values are not adjusted for ballpark, defense or opponent.
         </div>
         <div style={{ marginTop: 4 }}>
           Angel Rios | github.com/arios37
