@@ -7,7 +7,7 @@ build/
 .eggs/
 
 # Data (don't commit 700K pitch parquet files)
-data/
+/data/
 *.parquet
 *.nc
 
