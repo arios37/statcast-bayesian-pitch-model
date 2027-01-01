@@ -75,6 +75,6 @@ class TestRunAllBaselines:
 
     def test_expected_columns(self, baseline_df):
         comparison = run_all_baselines(baseline_df, cv_folds=3)
-        expected = ["Model", "RMSE", "MAE", "R-squared", "CV RMSE (mean)"]
+        expected = ["Model", "RMSE", "MAE", "R-squared", "CV RMSE (mean)", "CV R-squared"]
         for col in expected:
             assert col in comparison.columns

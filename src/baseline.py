@@ -1,12 +1,11 @@
 """
 ML baseline models for pitch-level expected run value.
 
-Provides Linear Regression, Random Forest, and XGBoost baselines
-to benchmark against the Bayesian hierarchical model.
+Linear regression, random forest and gradient boosting, to see how much of a
+pitch's run value the features can predict at all.
 
-The point isn't that these are worse. The point is that they give
-you point estimates. The Bayesian model gives you distributions.
-Same prediction, fundamentally different information content.
+Read the cross-validated columns. The in-sample ones flatter the tree models,
+which can memorize noise.
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import cross_val_score
+from sklearn.model_selection import cross_validate
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +48,7 @@ class BaselineResult:
     r2: float
     cv_rmse_mean: float
     cv_rmse_std: float
+    cv_r2_mean: float
     feature_importance: dict[str, float] | None = None
 
 
@@ -70,41 +70,37 @@ def _get_feature_matrix(
     return features, target, available
 
 
-def fit_linear_regression(
-    df: pd.DataFrame,
-    cv_folds: int = 5,
-) -> BaselineResult:
-    """
-    OLS linear regression baseline.
-
-    The simplest possible model. No regularization, no hierarchy,
-    no uncertainty. Just a hyperplane through feature space.
-    """
+def _evaluate(name: str, model, df: pd.DataFrame, cv_folds: int) -> BaselineResult:
+    """Fit on everything for the in-sample numbers, then cross-validate."""
     features, target, cols = _get_feature_matrix(df)
-
-    model = LinearRegression()
     model.fit(features, target)
     y_pred = model.predict(features)
 
-    # Cross-validated RMSE
-    cv_scores = cross_val_score(
+    cv = cross_validate(
         model, features, target, cv=cv_folds,
-        scoring="neg_root_mean_squared_error",
+        scoring={"rmse": "neg_root_mean_squared_error", "r2": "r2"},
     )
-
-    importance = dict(zip(cols, model.coef_, strict=True))
+    weights = model.coef_ if hasattr(model, "coef_") else model.feature_importances_
 
     result = BaselineResult(
-        name="Linear Regression",
+        name=name,
         rmse=float(np.sqrt(mean_squared_error(target, y_pred))),
         mae=float(mean_absolute_error(target, y_pred)),
         r2=float(r2_score(target, y_pred)),
-        cv_rmse_mean=float(-cv_scores.mean()),
-        cv_rmse_std=float(cv_scores.std()),
-        feature_importance=importance,
+        cv_rmse_mean=float(-cv["test_rmse"].mean()),
+        cv_rmse_std=float(cv["test_rmse"].std()),
+        cv_r2_mean=float(cv["test_r2"].mean()),
+        feature_importance=dict(zip(cols, weights, strict=True)),
     )
-    logger.info("%s: RMSE=%.4f, R2=%.4f, CV-RMSE=%.4f", result.name, result.rmse, result.r2, result.cv_rmse_mean)
+    logger.info(
+        "%s: R2=%.4f in sample, %.4f cross-validated", name, result.r2, result.cv_r2_mean
+    )
     return result
+
+
+def fit_linear_regression(df: pd.DataFrame, cv_folds: int = 5) -> BaselineResult:
+    """OLS. Straight lines only, so it can't see a strike zone."""
+    return _evaluate("Linear Regression", LinearRegression(), df, cv_folds)
 
 
 def fit_random_forest(
@@ -114,41 +110,14 @@ def fit_random_forest(
     max_depth: int = 12,
     random_state: int = 42,
 ) -> BaselineResult:
-    """
-    Random forest regressor.
-
-    Non-linear, handles interactions automatically, feature importance
-    comes free. But still point estimates, no uncertainty.
-    """
-    features, target, cols = _get_feature_matrix(df)
-
+    """Random forest. Handles curves and interactions."""
     model = RandomForestRegressor(
         n_estimators=n_estimators,
         max_depth=max_depth,
         random_state=random_state,
         n_jobs=-1,
     )
-    model.fit(features, target)
-    y_pred = model.predict(features)
-
-    cv_scores = cross_val_score(
-        model, features, target, cv=cv_folds,
-        scoring="neg_root_mean_squared_error",
-    )
-
-    importance = dict(zip(cols, model.feature_importances_, strict=True))
-
-    result = BaselineResult(
-        name="Random Forest",
-        rmse=float(np.sqrt(mean_squared_error(target, y_pred))),
-        mae=float(mean_absolute_error(target, y_pred)),
-        r2=float(r2_score(target, y_pred)),
-        cv_rmse_mean=float(-cv_scores.mean()),
-        cv_rmse_std=float(cv_scores.std()),
-        feature_importance=importance,
-    )
-    logger.info("%s: RMSE=%.4f, R2=%.4f, CV-RMSE=%.4f", result.name, result.rmse, result.r2, result.cv_rmse_mean)
-    return result
+    return _evaluate("Random Forest", model, df, cv_folds)
 
 
 def fit_gradient_boosting(
@@ -159,42 +128,14 @@ def fit_gradient_boosting(
     learning_rate: float = 0.05,
     random_state: int = 42,
 ) -> BaselineResult:
-    """
-    Gradient boosting regressor (sklearn, not XGBoost -- fewer deps).
-
-    Usually the strongest point-estimate baseline. If this beats the
-    Bayesian model on raw RMSE, that's fine. The Bayesian model still
-    gives you something this can't: calibrated uncertainty per pitcher.
-    """
-    features, target, cols = _get_feature_matrix(df)
-
+    """Gradient boosting from scikit-learn."""
     model = GradientBoostingRegressor(
         n_estimators=n_estimators,
         max_depth=max_depth,
         learning_rate=learning_rate,
         random_state=random_state,
     )
-    model.fit(features, target)
-    y_pred = model.predict(features)
-
-    cv_scores = cross_val_score(
-        model, features, target, cv=cv_folds,
-        scoring="neg_root_mean_squared_error",
-    )
-
-    importance = dict(zip(cols, model.feature_importances_, strict=True))
-
-    result = BaselineResult(
-        name="Gradient Boosting",
-        rmse=float(np.sqrt(mean_squared_error(target, y_pred))),
-        mae=float(mean_absolute_error(target, y_pred)),
-        r2=float(r2_score(target, y_pred)),
-        cv_rmse_mean=float(-cv_scores.mean()),
-        cv_rmse_std=float(cv_scores.std()),
-        feature_importance=importance,
-    )
-    logger.info("%s: RMSE=%.4f, R2=%.4f, CV-RMSE=%.4f", result.name, result.rmse, result.r2, result.cv_rmse_mean)
-    return result
+    return _evaluate("Gradient Boosting", model, df, cv_folds)
 
 
 def run_all_baselines(
@@ -203,8 +144,6 @@ def run_all_baselines(
 ) -> pd.DataFrame:
     """
     Run all baseline models and return a comparison table.
-
-    This is what goes in the notebook: one function call, clean output.
     """
     results = [
         fit_linear_regression(df, cv_folds=cv_folds),
@@ -220,6 +159,7 @@ def run_all_baselines(
             "R-squared": r.r2,
             "CV RMSE (mean)": r.cv_rmse_mean,
             "CV RMSE (std)": r.cv_rmse_std,
+            "CV R-squared": r.cv_r2_mean,
         }
         for r in results
     ])
