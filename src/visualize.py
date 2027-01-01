@@ -5,7 +5,7 @@ Generates:
 - Pitch heatmaps (plate location density)
 - Movement profile plots by pitch type
 - Posterior distribution plots
-- Forest plots for pitcher effects
+- Shrinkage and best/worst plots for the pooled pitcher estimates
 - Posterior predictive checks
 - Count leverage charts
 """
@@ -21,6 +21,8 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
+from src.model import FIXED_EFFECTS
+
 # Style config
 plt.style.use("seaborn-v0_8-whitegrid")
 COLORS = {
@@ -33,7 +35,7 @@ COLORS = {
     "FS": "#264653",    # splitter -- dark teal
     "KC": "#6A4C93",    # knuckle curve -- purple
     "ST": "#E76F51",    # sweeper -- coral
-    "SV": "#A8DADC",    # screwball -- light blue
+    "SV": "#A8DADC",    # slurve -- light blue
 }
 DEFAULT_COLOR = "#888888"
 
@@ -124,7 +126,7 @@ def movement_profile(
     for pt, group in sub.groupby("pitch_type"):
         color = COLORS.get(pt, DEFAULT_COLOR)
         ax.scatter(
-            group["pfx_x"], group["pfx_z"],
+            group["pfx_x"] * 12, group["pfx_z"] * 12,  # Statcast gives feet
             c=color, alpha=0.15, s=8, label=pt, edgecolors="none",
         )
 
@@ -148,17 +150,10 @@ def posterior_forest_plot(
     Forest plot of fixed-effect posterior distributions.
 
     Shows posterior mean + 94% HDI for each beta coefficient.
-    Quick visual: if the interval crosses zero, the effect
-    is not clearly different from zero.
+    An interval that crosses zero means the run can't tell the effect from none.
     """
     if var_names is None:
-        var_names = [
-            "beta_velo", "beta_hmov", "beta_vmov",
-            "beta_loc_x", "beta_loc_z",
-            "beta_count", "beta_platoon",
-        ]
-        # Only include what exists in the trace
-        var_names = [v for v in var_names if v in idata.posterior]
+        var_names = [v for v in FIXED_EFFECTS if v in idata.posterior]
 
     fig, ax = plt.subplots(figsize=figsize)
     az.plot_forest(
@@ -174,41 +169,73 @@ def posterior_forest_plot(
     return fig
 
 
-def pitcher_effects_forest(
-    idata: az.InferenceData,
-    top_n: int = 30,
-    figsize: tuple[int, int] = (10, 12),
-) -> plt.Figure:
+def shrinkage_plot(payload: dict) -> plt.Figure:
     """
-    Forest plot of pitcher-level random effects.
+    Raw mean against pooled estimate, sized by pitch count.
 
-    Shows top-N and bottom-N pitchers by posterior mean.
-    This is where you see the partial pooling in action:
-    low-sample pitchers get shrunk toward the league mean.
+    Takes the web app's data file (see src/export_posteriors.py). Real pitchers
+    only. On the dashed line, the model left the raw mean alone.
     """
-    summary = az.summary(idata, var_names=["alpha_pitcher"], hdi_prob=0.94)
-    summary = summary.sort_values("mean")
+    df = pd.DataFrame(payload["pitchers"].values())
+    df = df[~df["positionPlayer"]]
+    bands = [
+        ("Under 300 pitches", df["nPitches"] < 300, "#f47230"),
+        ("300 to 1,499", df["nPitches"].between(300, 1499), "#00b894"),
+        ("1,500 or more", df["nPitches"] >= 1500, "#257de0"),
+    ]
+    fig, ax = plt.subplots(figsize=(8, 6))
+    for label, mask, color in bands:
+        ax.scatter(
+            100 * df.loc[mask, "rawMeanDRE"], 100 * df.loc[mask, "posteriorMean"],
+            s=34, color=color, edgecolors="white", linewidths=0.6, label=label, zorder=3,
+        )
+    off_chart = int((df["rawMeanDRE"].abs() > 0.06).sum())
+    ax.plot([-6, 6], [-6, 6], ls="--", lw=1.2, color="#666666")
+    ax.annotate("No shrinkage", (1.42, 1.42), xytext=(8, -2), textcoords="offset points",
+                color="#666666", fontsize=10)
+    league = 100 * payload["league"]["mean"]
+    ax.axhline(league, lw=1, color="#bbbbbb", zorder=1)
+    ax.annotate("League mean", (-5.9, league), xytext=(0, 4), textcoords="offset points",
+                color="#666666", fontsize=10)
+    ax.set(xlim=(-6, 6), ylim=(-1.5, 1.6))
+    ax.set_xlabel("Raw mean, runs per 100 pitches")
+    ax.set_ylabel("Pooled estimate, runs per 100 pitches")
+    ax.set_title("Fewer pitches, more pull toward the league", loc="left", fontweight="bold")
+    ax.legend(title="Pitches thrown", loc="lower right", frameon=True)
+    if off_chart:
+        fig.text(0.99, 0.01, f"{off_chart} pitchers with raw means beyond 6 are off the chart.",
+                 ha="right", fontsize=8.5, color="#666666")
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    return fig
 
-    # Take top and bottom
-    show = pd.concat([summary.head(top_n // 2), summary.tail(top_n // 2)])
 
-    fig, ax = plt.subplots(figsize=figsize)
-    y_pos = range(len(show))
+def best_and_worst_plot(payload: dict, each: int = 12) -> plt.Figure:
+    """Pooled estimate with 90% interval, and raw mean, for both ends of the league."""
+    df = pd.DataFrame(payload["pitchers"].values())
+    df = df[~df["positionPlayer"]].sort_values("posteriorMean")
+    league = 100 * payload["league"]["mean"]
 
-    ax.errorbar(
-        show["mean"], y_pos,
-        xerr=[show["mean"] - show["hdi_3%"], show["hdi_97%"] - show["mean"]],
-        fmt="o", color="#457B9D", ecolor="#A8DADC", capsize=3, markersize=4,
-    )
-    ax.axvline(0, color="red", ls="--", lw=1, alpha=0.7)
-    ax.set_yticks(list(y_pos))
-    ax.set_yticklabels(show.index, fontsize=8)
-    ax.set_xlabel("Pitcher Effect (change in expected run value)", fontsize=11)
-    ax.set_title(
-        f"Pitcher Random Effects (top/bottom {top_n // 2})",
-        fontsize=13, fontweight="bold",
-    )
-    plt.tight_layout()
+    fig, axes = plt.subplots(1, 2, figsize=(11, 5.2))
+    for ax, rows, title in [
+        (axes[0], df.head(each), "Best"),
+        (axes[1], df.tail(each)[::-1], "Worst"),
+    ]:
+        y = np.arange(len(rows))
+        lo, hi = (100 * np.array(rows["ci90"].tolist())).T
+        ax.hlines(y, lo, hi, color="#257de0", lw=2, label="90% interval")
+        ax.plot(100 * rows["posteriorMean"], y, "o", ms=8, color="#257de0", mec="white",
+                label="Pooled estimate")
+        ax.plot(100 * rows["rawMeanDRE"], y, "D", ms=6, color="#f47230", mec="white",
+                label="Raw mean")
+        ax.axvline(league, lw=1, color="#888888")
+        ax.set_yticks(y, [f"{p.name} ({p.team})" for p in rows.itertuples()])
+        ax.invert_yaxis()
+        ax.grid(axis="y", visible=False)
+        ax.set_title(title, loc="left", fontweight="bold")
+        ax.set_xlabel("Runs per 100 pitches (lower is better)")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncols=3, frameon=False)
+    fig.tight_layout(rect=(0, 0.06, 1, 1))
     return fig
 
 
